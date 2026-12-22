@@ -1,0 +1,291 @@
+"""Home Assistant side: ha-bambulab printers and AMS trays, transfer to the printer, print start."""
+
+import asyncio
+import ftplib
+import json
+import os
+import re
+import shutil
+import ssl
+from pathlib import Path
+
+import aiohttp
+
+DOMAIN = "bambu_lab"
+STORAGE = Path(os.environ.get("HA_STORAGE", "/homeassistant/.storage"))
+CACHE_ROOT = Path(os.environ.get("HA_CACHE_ROOT", "/media/ha-bambulab"))  # ha-bambulab file cache (v3.x): <media>/ha-bambulab/<serial>/prints
+SUPERVISOR = "http://supervisor"
+EXTERNAL = "external"
+
+
+class PrinterError(Exception):
+    pass
+
+
+def _storage(name: str) -> dict:
+    return json.loads((STORAGE / name).read_text())["data"]
+
+
+def _headers() -> dict:
+    return {"Authorization": f"Bearer {os.environ.get('SUPERVISOR_TOKEN', '')}"}
+
+
+def printers() -> list[dict]:
+    """Printers configured in ha-bambulab, with host, access code and HA device id."""
+    devices = _storage("core.device_registry")["devices"]
+    result = []
+    for entry in _storage("core.config_entries")["entries"]:
+        serial = entry.get("data", {}).get("serial")
+        if entry["domain"] != DOMAIN or not serial or entry.get("disabled_by"):
+            continue
+        device = next((d for d in devices if [DOMAIN, serial] in d["identifiers"]), None)
+        if device is None:
+            continue
+        opts = entry.get("options", {})
+        result.append({
+            "serial": serial,
+            "device_type": entry["data"].get("device_type", ""),
+            "name": device.get("name_by_user") or opts.get("name") or device.get("name") or serial,
+            "device_id": device["id"],
+            "host": opts.get("host", ""),
+            "access_code": opts.get("access_code", ""),
+        })
+    return result
+
+
+def printer(serial: str) -> dict:
+    found = next((p for p in printers() if p["serial"] == serial), None)
+    if found is None:
+        raise PrinterError(f"printer {serial} not found in ha-bambulab")
+    return found
+
+
+async def trays(serial: str) -> list[dict]:
+    """AMS trays and external spools of a printer with their print slot (ams_mapping value)."""
+    devices = _storage("core.device_registry")["devices"]
+    root = next((d for d in devices if [DOMAIN, serial] in d["identifiers"]), None)
+    if root is None:
+        raise PrinterError(f"printer {serial} not found in ha-bambulab")
+    children = {d["id"]: d for d in devices if d.get("via_device_id") == root["id"]}
+    entities = [
+        e for e in _storage("core.entity_registry")["entities"]
+        if e.get("platform") == DOMAIN and e.get("device_id") in children and not e.get("disabled_by")
+    ]
+    result = []
+    async with aiohttp.ClientSession(headers=_headers()) as s:
+        for e in entities:
+            slot = _slot(e["unique_id"], children[e["device_id"]])
+            if slot is None:
+                continue
+            async with s.get(f"{SUPERVISOR}/core/api/states/{e['entity_id']}") as r:
+                if r.status != 200:
+                    continue
+                attrs = (await r.json()).get("attributes", {})
+            result.append({
+                "slot": slot,
+                "label": "External" if slot == EXTERNAL else _slot_label(slot),
+                "type": attrs.get("type", ""),
+                "color": (attrs.get("color") or "")[:7],
+                "name": attrs.get("name", ""),
+                "filament_id": attrs.get("filament_id") or "",
+                "empty": bool(attrs.get("empty")),
+            })
+    return sorted(result, key=lambda t: (t["slot"] == EXTERNAL, t["slot"] if t["slot"] != EXTERNAL else 0))
+
+
+async def _sensors(serial: str, keys: tuple) -> dict[str, dict]:
+    """HA states of ha-bambulab printer sensors by key; missing or disabled sensors are left out."""
+    wanted = {f"{serial}_{key}": key for key in keys}
+    entities = {wanted[e["unique_id"]]: e["entity_id"] for e in _storage("core.entity_registry")["entities"]
+                if e.get("platform") == DOMAIN and e["unique_id"] in wanted and not e.get("disabled_by")}
+
+    async def read(s, entity_id):
+        async with s.get(f"{SUPERVISOR}/core/api/states/{entity_id}") as r:
+            return await r.json() if r.status == 200 else {"state": "unknown"}
+
+    async with aiohttp.ClientSession(headers=_headers(), timeout=aiohttp.ClientTimeout(total=20)) as s:
+        return dict(zip(entities, await asyncio.gather(*(read(s, e) for e in entities.values()))))
+
+
+async def print_status(serial: str) -> str:
+    """Printer state from ha-bambulab (idle, prepare, running, pause, finish, failed, offline, ...)."""
+    sensors = await _sensors(serial, ("print_status",))
+    if not sensors:
+        raise PrinterError("print status sensor of ha-bambulab not found or disabled")
+    return sensors["print_status"]["state"]
+
+
+async def live_status(serial: str) -> dict:
+    """Values for the status card; None where HA has no value."""
+    keys = ("print_status", "print_progress", "remaining_time", "current_layer", "total_layers", "subtask_name",
+            "nozzle_temp", "bed_temp")
+    sensors = await _sensors(serial, keys)
+    result = {}
+    for key in keys:
+        state = sensors.get(key, {}).get("state")
+        result[key] = None if state in (None, "unknown", "unavailable", "") else state
+    if result["remaining_time"] is not None:
+        # HA shows the sensor in hours by default, the user can select another unit.
+        unit = sensors["remaining_time"].get("attributes", {}).get("unit_of_measurement", "min")
+        result["remaining_s"] = round(float(result["remaining_time"]) * {"s": 1, "min": 60, "h": 3600, "d": 86400}[unit])
+    del result["remaining_time"]
+    return result
+
+
+def _slot(unique_id: str, device: dict) -> int | str | None:
+    """Flat slot as in ha-bambulab: AMS unit*4 + tray, AMS HT units from 16 on."""
+    if unique_id.endswith("_external_spool") and "_ExternalSpool_" in unique_id:
+        return EXTERNAL  # main external spool only; the dual-nozzle deputy spool is not offered
+    tray = re.search(r"_AMS_.+_tray_([1-9])$", unique_id)
+    unit = re.search(r"_AMS_(\d+)$", device.get("name") or "")
+    if not tray or not unit:
+        return None
+    n = int(unit.group(1))
+    return 16 + (n - 128) if n >= 128 else (n - 1) * 4 + int(tray.group(1)) - 1
+
+
+def _slot_label(slot: int) -> str:
+    return f"AMS HT {slot - 15}" if slot >= 16 else f"AMS {slot // 4 + 1} / {slot % 4 + 1}"
+
+
+def suggest_mapping(filaments: list[dict], available: list[dict]) -> list:
+    """Per project filament: tray with the same type and nearest color, else same type, else None."""
+    trays_ok = [t for t in available if not t["empty"] and t["type"]]
+    result = []
+    for f in filaments:
+        same = [t for t in trays_ok if t["type"].upper() == (f.get("type") or "").upper()]
+        best = min(same, key=lambda t: _color_distance(t["color"], f.get("color", "")), default=None)
+        result.append(best["slot"] if best else None)
+    return result
+
+
+def _color_distance(a: str, b: str) -> int:
+    try:
+        ca = [int(a[i:i + 2], 16) for i in (1, 3, 5)]
+        cb = [int(b[i:i + 2], 16) for i in (1, 3, 5)]
+    except ValueError:
+        return 3 * 255 ** 2
+    return sum((x - y) ** 2 for x, y in zip(ca, cb))
+
+
+def ams_arguments(mapping: list, used_ids: list[int]) -> tuple[bool, str]:
+    """use_ams and ams_mapping for print_project_file; mapping is indexed by filament id - 1."""
+    used = [mapping[i - 1] if i - 1 < len(mapping) else None for i in used_ids]
+    if any(s is None for s in used):
+        raise PrinterError("every used filament needs a tray")
+    if all(s == EXTERNAL for s in used):
+        return False, "0"
+    if EXTERNAL in used:
+        # shortcut: the external spool id inside ams_mapping is not verified, mixed prints are refused
+        raise PrinterError("mixing external spool and AMS is not supported")
+    values = [str(mapping[i]) if (i + 1) in used_ids else "-1" for i in range(len(mapping))]
+    return True, ",".join(values)
+
+
+# --- transfer and print ----------------------------------------------------------------------------------------
+
+async def upload(p: dict, local: Path, name: str) -> str:
+    """Put the file on the printer: via the ha-bambulab media cache, else own FTPS upload. Returns the method."""
+    cache_dir = CACHE_ROOT / p["serial"] / "prints"
+    if CACHE_ROOT.is_dir():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(local, cache_dir / name)
+        body = {"serial": p["serial"], "cache_path": f"{p['serial']}/prints/{name}", "expected_size": local.stat().st_size}
+        try:
+            async with aiohttp.ClientSession(headers=_headers(), timeout=aiohttp.ClientTimeout(total=900)) as s:
+                async with s.post(f"{SUPERVISOR}/core/api/{DOMAIN}/ensure_cache_file", json=body) as r:
+                    text = await r.text()
+            if r.status == 200 and ("uploaded" in text or "present" in text):
+                return "ha-bambulab"
+            reason = f"HTTP {r.status} {text[:200]}"
+        except (aiohttp.ClientError, TimeoutError) as err:
+            reason = str(err)
+        print(f"ensure_cache_file failed ({reason}), falling back to FTPS", flush=True)
+    if not p["host"] or not p["access_code"]:
+        raise PrinterError("no printer host/access code in ha-bambulab for FTPS upload")
+    await asyncio.to_thread(ftps_upload, p["host"], p["access_code"], local, name)
+    return "ftps"
+
+
+async def start_print(p: dict, filepath: str, plate: int, use_ams: bool, ams_mapping: str, options: dict) -> None:
+    data = {
+        "device_id": p["device_id"],
+        "filepath": filepath,
+        "plate": plate,
+        "use_ams": use_ams,
+        "ams_mapping": ams_mapping,
+        # The integration defaults missing flags to False, so all are sent explicitly.
+        "timelapse": bool(options.get("timelapse", False)),
+        "bed_leveling": bool(options.get("bed_leveling", True)),
+        "flow_cali": bool(options.get("flow_cali", True)),
+        "vibration_cali": bool(options.get("vibration_cali", True)),
+        "layer_inspect": bool(options.get("layer_inspect", True)),
+    }
+    async with aiohttp.ClientSession(headers=_headers()) as s:
+        async with s.post(f"{SUPERVISOR}/core/api/services/{DOMAIN}/print_project_file", json=data) as r:
+            if r.status != 200:
+                raise PrinterError(f"print_project_file: HTTP {r.status} {(await r.text())[:300]}")
+
+
+async def mqtt_credentials() -> dict:
+    async with aiohttp.ClientSession(headers=_headers()) as s, s.get(f"{SUPERVISOR}/services/mqtt") as r:
+        if r.status != 200:
+            raise PrinterError("MQTT service not available (Mosquitto broker app installed?)")
+        return (await r.json())["data"]
+
+
+class _ImplicitFTPS(ftplib.FTP_TLS):
+    """Implicit FTPS (port 990) as used by Bambu printers."""
+
+    def __init__(self, context: ssl.SSLContext):
+        super().__init__(context=context)
+        self._sock = None
+
+    @property
+    def sock(self):
+        return self._sock
+
+    @sock.setter
+    def sock(self, value):
+        if value is not None and not isinstance(value, ssl.SSLSocket):
+            value = self.context.wrap_socket(value)
+        self._sock = value
+
+    def ntransfercmd(self, cmd, rest=None):
+        conn, size = ftplib.FTP.ntransfercmd(self, cmd, rest)
+        if self._prot_p:
+            # The printer requires TLS session reuse on the data connection.
+            conn = self.context.wrap_socket(conn, server_hostname=self.host, session=self.sock.session)
+        return conn, size
+
+    def storbinary(self, cmd, fp, blocksize=65536, callback=None, rest=None):
+        self.voidcmd("TYPE I")
+        with self.transfercmd(cmd, rest) as conn:
+            while buf := fp.read(blocksize):
+                conn.sendall(buf)
+            # close_notify is required by strict servers, but the printer may never answer it: bounded wait.
+            conn.settimeout(5)
+            try:
+                conn.unwrap()
+            except (OSError, ssl.SSLError):
+                pass
+        return self.voidresp()
+
+
+def ftps_upload(host: str, access_code: str, local: Path, name: str) -> None:
+    ctx = ssl.create_default_context()
+    # shortcut: printer certificate not verified (Bambu device CA not bundled); LAN only
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    ftp = _ImplicitFTPS(ctx)
+    try:
+        ftp.connect(host, 990, timeout=30)
+        ftp.login("bblp", access_code)
+        ftp.prot_p()
+        with local.open("rb") as f:
+            ftp.storbinary(f"STOR /{name}", f)
+    finally:
+        try:
+            ftp.quit()
+        except (ftplib.Error, OSError):
+            ftp.close()

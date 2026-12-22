@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BamFlow</title>
+<link rel="stylesheet" href="static/style.css">
+<script type="importmap">{ "imports": { "three": "./three/three.module.js" } }</script>
+</head>
+<body>
+<header>
+  <h1>BamFlow <span class="muted" id="version"></span></h1>
+  <div role="tablist" class="tabs">
+    <button role="tab" id="tab-print" aria-controls="print" data-t>Print</button>
+    <button role="tab" id="tab-pipeline" aria-controls="pipeline-page"><span data-t>Pipeline</span> <span id="badge" class="badge hidden"></span></button>
+    <button role="tab" id="tab-filament" aria-controls="filament" data-t>Filament</button>
+    <button role="tab" id="tab-account" aria-controls="account" data-t>Account</button>
+  </div>
+</header>
+<main>
+  <div role="tabpanel" id="print" aria-labelledby="tab-print">
+    <section>
+      <h2><span class="step">1</span> <span data-t>Model</span></h2>
+      <div class="sources">
+        <label class="drop" id="drop"><input id="file" type="file" accept=".stl,.3mf">
+          <b data-t>Choose or drop an STL / 3MF file</b></label>
+        <div class="mw-source">
+          <button id="mw-search-btn" data-t>Search MakerWorld</button>
+          <form id="mw-url-form" class="inline">
+            <input id="mw-url" type="url" required placeholder="https://makerworld.com/en/models/..." data-t-label="MakerWorld URL">
+            <button class="secondary" data-t>Load</button>
+          </form>
+          <a href="https://makerworld.com" target="_blank" rel="noopener" data-t>Open the MakerWorld website</a>
+        </div>
+      </div>
+      <p id="model-info" role="status"></p>
+      <div id="viewer" class="hidden"></div>
+      <p id="viewer-status" class="muted"></p>
+    </section>
+
+    <div id="steps" class="hidden">
+      <section>
+        <h2><span class="step">2</span> <span data-t>Plate and printer</span></h2>
+        <div id="plates" class="plates" role="radiogroup" data-t-label="Plate"></div>
+        <div class="row">
+          <div><label for="printer" data-t>Printer</label><select id="printer"></select></div>
+          <div><label for="copies" data-t>Copies (arranged automatically)</label>
+            <input id="copies" type="number" min="1" max="500" value="1"></div>
+        </div>
+      </section>
+
+      <section>
+        <h2><span class="step">3</span> <span data-t>Filament</span></h2>
+        <div id="fil-main"></div>
+        <div id="mapping"></div>
+        <p id="mapping-warning" class="warn" role="status"></p>
+        <button id="ams-btn" class="secondary" data-t>Read AMS again</button>
+      </section>
+
+      <section>
+        <details>
+          <summary><b data-t>More settings</b> <span id="summary" class="muted"></span></summary>
+          <div class="row">
+            <div><label for="machine" data-t>Machine preset</label><select id="machine"></select></div>
+            <div><label for="process" data-t>Process preset</label><select id="process"></select></div>
+            <div><label for="bed" data-t>Bed type</label><select id="bed"></select></div>
+          </div>
+          <div id="fil-more"><div id="filaments"></div></div>
+          <fieldset class="checks">
+            <legend data-t>Print options</legend>
+            <label><input type="checkbox" id="opt-bed_leveling" checked> <span data-t>Bed leveling</span></label>
+            <label><input type="checkbox" id="opt-flow_cali" checked> <span data-t>Flow calibration</span></label>
+            <label><input type="checkbox" id="opt-vibration_cali" checked> <span data-t>Vibration calibration</span></label>
+            <label><input type="checkbox" id="opt-layer_inspect" checked> <span data-t>First layer inspection</span></label>
+            <label><input type="checkbox" id="opt-timelapse"> <span data-t>Timelapse</span></label>
+          </fieldset>
+          <button id="defaults-btn" class="secondary" data-t>Save as defaults</button>
+        </details>
+      </section>
+
+      <div class="actions">
+        <button data-submit="queue" data-t>Add to pipeline</button>
+        <button data-submit="now" class="secondary" data-t>Print now (plate is empty)</button>
+        <button data-submit="" class="secondary" data-t>Slice only</button>
+      </div>
+    </div>
+    <p id="error" class="err" role="alert"></p>
+  </div>
+
+  <div role="tabpanel" id="pipeline-page" aria-labelledby="tab-pipeline" hidden>
+    <p id="pipeline-error" class="err" role="alert"></p>
+    <div id="pipeline"></div>
+    <section>
+      <h2 data-t>Slice jobs</h2>
+      <div id="jobs"></div>
+    </section>
+  </div>
+
+  <div role="tabpanel" id="filament" aria-labelledby="tab-filament" hidden>
+    <section>
+      <h2 data-t>Filament library</h2>
+      <p id="spool-status" class="muted"></p>
+      <div id="spools" class="cards"></div>
+      <button id="spool-btn" class="secondary" data-t>Refresh</button>
+    </section>
+  </div>
+
+  <div role="tabpanel" id="account" aria-labelledby="tab-account" hidden>
+    <section>
+      <h2 data-t>Bambu account</h2>
+      <p id="cloud-status" class="muted"></p>
+      <form id="cloud-login" class="hidden">
+        <div class="row">
+          <div><label for="email" data-t>E-mail</label><input id="email" type="email" autocomplete="username" required></div>
+          <div><label for="password" data-t>Password</label><input id="password" type="password" autocomplete="current-password" required></div>
+          <div><label for="region" data-t>Region</label>
+            <select id="region"><option value="global">Global</option><option value="china">China</option></select></div>
+        </div>
+        <button data-t>Log in</button>
+      </form>
+      <form id="cloud-code" class="hidden">
+        <label for="code" id="code-label"></label><input id="code" type="text" autocomplete="one-time-code" required>
+        <button data-t>Confirm</button>
+      </form>
+      <button id="logout-btn" class="secondary hidden" data-t>Log out</button>
+      <p id="cloud-error" class="err" role="alert"></p>
+    </section>
+  </div>
+</main>
+
+<dialog id="mw" data-t-label="Search MakerWorld">
+  <form id="mw-form" class="inline">
+    <input id="mw-q" type="text" required data-t-label="Search MakerWorld">
+    <button data-t>Search</button>
+    <button type="button" class="secondary" id="mw-fav" data-t>My favorites</button>
+    <button type="button" class="secondary" id="mw-close" data-t>Close</button>
+  </form>
+  <p id="mw-status" class="muted" role="status"></p>
+  <div id="mw-results" class="cards"></div>
+  <button id="mw-more" class="secondary hidden" data-t>More results</button>
+</dialog>
+<script src="static/i18n.js"></script>
+<script src="static/app.js"></script>
+</body>
+</html>

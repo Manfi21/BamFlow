@@ -1,0 +1,23 @@
+name: BamFlow
+version: "0.1.0"
+slug: bamflow
+description: Headless slicing and print queue for Bambu Lab printers (unofficial, works with ha-bambulab)
+arch:
+  - amd64
+startup: application
+ingress: true
+ingress_port: 8099
+panel_icon: mdi:printer-3d
+panel_title: BamFlow
+# Printer data from ha-bambulab, service calls and its ensure_cache_file endpoint
+homeassistant_api: true
+# HA entities through MQTT Discovery
+services:
+  - mqtt:need
+map:
+  # ha-bambulab config entries and device/entity registry (read only)
+  - type: homeassistant_config
+    read_only: true
+  # ha-bambulab file cache: /media/ha-bambulab/<serial>/prints
+  - type: media
+    read_only: false
