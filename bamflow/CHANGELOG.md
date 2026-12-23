@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.19
+
+- Ready-made images for amd64 and arm64 from GitHub: Home Assistant downloads BamFlow instead of building it
+- Backups contain only the settings and the Bambu login of BamFlow, no longer the Docker image
+- The slicer service also uses the ready-made image
+
+## 0.3.18
+
+- Home Assistant backups no longer contain models, slice jobs, pipeline and log of BamFlow
+
 ## 0.3.17
 
 - Home Assistant on ARM (64 bit): BamFlow runs in Home Assistant, slicing runs in the slicer service on an x86-64 computer in the network

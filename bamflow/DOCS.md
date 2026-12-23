@@ -71,6 +71,9 @@ The page follows the browser language (German or English) and its light or dark 
 
 Everything else is read from Home Assistant or set in the app. Restart the app after a change.
 
+Home Assistant backups contain the configuration, the chosen presets and the Bambu login. Models, slice jobs, the pipeline and the
+log are left out; after a restore they are empty.
+
 ## Copies
 
 - Copies are arranged automatically; what does not fit goes to further plates, each a separate print.
@@ -151,7 +154,7 @@ Home Assistant (ARM) + BamFlow  --model, presets-->  x86-64 computer: slicer ser
                                 <--sliced file-----
 ```
 
-Requirements for the computer: x86-64, Docker, a fixed IP address, about 5 GB of free disk space for the build.
+Requirements for the computer: x86-64, Docker, a fixed IP address, about 2 GB of free disk space.
 
 ### Install
 
@@ -162,12 +165,10 @@ On the x86-64 computer. `V` is the version shown on the app page of BamFlow in H
 echo "SLICER_KEY=$(openssl rand -hex 16)" > ~/bamflow-slicer.env && chmod 600 ~/bamflow-slicer.env
 cat ~/bamflow-slicer.env
 
-# build the image from GitHub (some minutes) and start it
-V=0.3.17
-docker build -t bamflow-slicer "https://github.com/Manfi21/BamFlow.git#v$V:bamflow"
+V=0.3.19
 docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
-  bamflow-slicer /venv/bin/python -m app.remote
-docker logs bamflow-slicer  # "BamFlow slicer service 0.3.17 started"
+  ghcr.io/manfi21/bamflow:$V /venv/bin/python -m app.remote
+docker logs bamflow-slicer  # "BamFlow slicer service 0.3.19 started"
 ```
 
 In Home Assistant: BamFlow → Configuration, then restart the app:
@@ -185,10 +186,10 @@ App and service must have the same version, otherwise BamFlow refuses to slice a
 the app, on the x86-64 computer:
 
 ```bash
-V=0.3.17  # new version of the app
-docker build -t bamflow-slicer "https://github.com/Manfi21/BamFlow.git#v$V:bamflow" && docker rm -f bamflow-slicer
+V=0.3.19  # new version of the app
+docker pull ghcr.io/manfi21/bamflow:$V && docker rm -f bamflow-slicer
 docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
-  bamflow-slicer /venv/bin/python -m app.remote
+  ghcr.io/manfi21/bamflow:$V /venv/bin/python -m app.remote
 ```
 
 ### Behavior

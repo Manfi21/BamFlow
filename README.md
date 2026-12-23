@@ -102,7 +102,7 @@ A Bambu account is optional, also with a printer in LAN-only mode:
 [![Add the repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FManfi21%2FBamFlow)
 
 1. Use the button, or Settings → Apps → App store → ⋮ → Repositories → add `https://github.com/Manfi21/BamFlow`.
-2. Install **BamFlow**. The image is built on the host, this takes some minutes.
+2. Install **BamFlow**. Home Assistant downloads the ready-made image (about 500 MB).
 3. Start it and open it from the sidebar.
 
 Home Assistant on ARM: also install the [slicer service](bamflow/DOCS.md#slicer-service) on the x86-64 computer and enter its address and
@@ -134,5 +134,8 @@ Details: [Dashboard card](bamflow/DOCS.md#dashboard-card).
 ## License
 
 - BamFlow: MIT, see [LICENSE](LICENSE)
-- BambuStudio: AGPL-3.0, not part of this repository, downloaded from its official release during the image build
+- BambuStudio: AGPL-3.0, not part of this repository. The image contains the official release
+  [v02.09.02.65](https://github.com/bambulab/BambuStudio/releases/tag/v02.09.02.65)
+  ([source code](https://github.com/bambulab/BambuStudio/tree/v02.09.02.65)); license and source reference in the image:
+  `/usr/share/licenses/BambuStudio`
 - Unofficial project, not affiliated with Bambu Lab

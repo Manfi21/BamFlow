@@ -192,10 +192,21 @@ class LogTest(unittest.TestCase):
             self.assertEqual([e["text"] for e in entries], ["new", "failed\nTraceback\n  line", "old"])
             self.assertEqual(len(applog.entries(path, 2)), 2)
 
+    def test_backup_holds_only_settings(self):
+        config = (Path(__file__).parent.parent / "config.yaml").read_text()
+        patterns = re.findall(r"^  - (.+)$", re.search(r"^backup_exclude:\n((?:  - .+\n)+)", config, re.M)[1], re.M)
+        data = Path("/data/apps/data/local_bamflow")  # the Supervisor matches the path on the host
+        files = ["options.json", "settings.json", "cloud.json", "uploads/1a", "jobs/1a", "pipeline/pipeline.json",
+                 "pipeline/1a.gcode.3mf", "last_job.json", "last_job.gcode.3mf", "bamflow.log", "bamflow.log.1"]
+        self.assertEqual([f for f in files if not any((data / f).match(p) for p in patterns)], files[:3])
+
     def test_version_has_changelog(self):
         root = Path(__file__).parent.parent
         version = re.search(r'^version: "(\d+\.\d+\.\d+)"$', (root / "config.yaml").read_text(), re.M)[1]
         self.assertEqual(re.search(r"^## (.+)$", (root / "CHANGELOG.md").read_text(), re.M)[1], version)
+        docs = root / "DOCS.md"  # not in the image
+        if docs.exists():  # commands for the slicer service
+            self.assertEqual(set(re.findall(r"\bV=(\S+)", docs.read_text())), {version})
 
 
 class SpoolTest(unittest.TestCase):

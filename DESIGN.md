@@ -26,6 +26,7 @@
 | Path | Content |
 |---|---|
 | `repository.yaml` | app repository metadata |
+| `.github/workflows/image.yml` | image for amd64 and arm64 at every version tag |
 | `bamflow/config.yaml` | app manifest (ingress, HA API, MQTT, `/homeassistant` rw, `/media` rw) |
 | `bamflow/icon.png`, `bamflow/logo.png` | app store pictures; icon source: `docs/images/icon.svg` |
 | `bamflow/Dockerfile` | Ubuntu 24.04, BambuStudio AppImage (SHA-256 checked; on arm64 only its presets), Python venv; image of app and slicer service |
@@ -77,13 +78,20 @@ docker run --rm bamflow /venv/bin/python -m unittest discover -s tests -t .
 Version `X.Y.Z` in `bamflow/config.yaml`: Z is the normal step (fixes and features), Y large changes, X
 incompatible changes. Home Assistant offers an update when it changes.
 
-1. Set `version` in `bamflow/config.yaml` and add the section `## X.Y.Z` on top of `bamflow/CHANGELOG.md` (a test compares both).
+1. Set `version` in `bamflow/config.yaml` and add the section `## X.Y.Z` on top of `bamflow/CHANGELOG.md` and
+   the version in the slicer service commands of `bamflow/DOCS.md` (a test compares them).
 2. Run the tests, commit, tag and push:
 
 ```bash
-git tag vX.Y.Z
-git push origin main vX.Y.Z
+git tag -a vX.Y.Z
+git push origin vX.Y.Z   # .github/workflows/image.yml builds, tests and publishes ghcr.io/manfi21/bamflow:X.Y.Z
+git push origin main     # after the workflow has finished: Home Assistant offers the update from now on
 ```
+
+Before the release, as local app: copy `bamflow/` to `/local_apps` without the line `image:` in `config.yaml`; Home Assistant then
+builds it itself. Backups of a local app contain its image.
+
+With a new BambuStudio version: tag, file and both SHA-256 in `Dockerfile`, version in `README.md` (License) and below.
 
 ## Pinned components
 

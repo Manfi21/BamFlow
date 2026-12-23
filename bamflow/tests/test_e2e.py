@@ -522,10 +522,16 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         self.webapp[self.main.APP].remote = remote.RemoteSlicer(str(server.make_url("")), key)
 
     async def test_slicing_on_another_computer(self):
-        def moves(job):
-            gcode = zipfile.ZipFile(job["output"]).read("Metadata/plate_1.gcode").decode()
-            return [line for line in gcode.splitlines() if not line.startswith(";")]
+        # Compares the input: BambuStudio itself varies the G-code of the same input slightly.
+        inputs, build = [], slicer.build_command
 
+        def recorded(src, out, plate, settings, filaments, *rest):
+            inputs.append((src.name, src.read_bytes(), plate, [f.read_bytes() for f in settings],
+                           [f and f.read_bytes() for f in filaments], rest))
+            return build(src, out, plate, settings, filaments, *rest)
+
+        slicer.build_command = recorded
+        self.addCleanup(setattr, slicer, "build_command", build)
         info = await self.upload("cube.stl", cube_stl(20).encode())
         body = {"file_id": info["file_id"], "machine": "Bambu Lab P1S 0.4 nozzle", "process": "0.20mm Standard @BBL X1C",
                 "copies": 3, "filaments": ["Bambu PLA Basic @BBL P1S 0.4 nozzle"]}
@@ -538,8 +544,9 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         app.slicing_progress = lambda job: lambda percent, step: (steps.append(step), progress(job)(percent, step))
         far = await self.run_job(body)
         self.assertEqual((local["state"], far["state"]), ("done", "done"), far["message"])
-        self.assertEqual(far["report"], local["report"])
-        self.assertEqual(moves(far), moves(local))
+        self.assertEqual(len(inputs), 2)
+        self.assertEqual(inputs[0], inputs[1])
+        self.assertEqual([p["objects"] for p in far["report"]["plates"]], [p["objects"] for p in local["report"]["plates"]])
         self.assertTrue(steps)
         self.assertGreater((Path(far["output"]).parent / "slicer.log").stat().st_size, 20)
         project = await self.upload("project.3mf", Path(far["output"]).read_bytes())

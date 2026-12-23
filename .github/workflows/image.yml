@@ -1,0 +1,51 @@
+# Tag vX.Y.Z: build and test on both architectures, publish one image ghcr.io/<owner>/bamflow:X.Y.Z.
+name: image
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+  packages: write
+env:
+  IMAGE: ghcr.io/manfi21/bamflow
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: aarch64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    env:
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Version
+        run: |
+          version=$(sed -n 's/^version: "\(.*\)"/\1/p' bamflow/config.yaml)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME, config.yaml $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Build
+        run: >
+          docker build -t "$IMAGE:$VERSION-$ARCH"
+          --label io.hass.type=app --label "io.hass.arch=$ARCH" --label "io.hass.version=$VERSION"
+          --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY"
+          --label "org.opencontainers.image.revision=$GITHUB_SHA" --label "org.opencontainers.image.version=$VERSION"
+          --label "org.opencontainers.image.licenses=MIT AND AGPL-3.0-only" bamflow
+      - name: Test
+        run: docker run --rm "$IMAGE:$VERSION-$ARCH" /venv/bin/python -m unittest discover -s tests -t .
+      - name: Push
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push "$IMAGE:$VERSION-$ARCH"
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Combine
+        run: |
+          version=${GITHUB_REF_NAME#v}
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          # A published version never changes: installed apps would differ from it.
+          if docker buildx imagetools inspect "$IMAGE:$version" > /dev/null 2>&1; then echo "$version exists"; exit 1; fi
+          docker buildx imagetools create -t "$IMAGE:$version" "$IMAGE:$version-amd64" "$IMAGE:$version-aarch64"
