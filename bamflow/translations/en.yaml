@@ -1,4 +1,10 @@
 configuration:
+  theme:
+    name: Theme
+    description: "system: as the browser or the dashboard, light or dark"
+  language:
+    name: Language
+    description: "system: language of the browser, en: English, de: German"
   install_card:
     name: Install BamFlow card
     description: Copies the dashboard card to www at the start, adds it to the dashboard resources and keeps it up to date. Switching off does not remove it.

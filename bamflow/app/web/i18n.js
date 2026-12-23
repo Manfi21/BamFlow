@@ -138,7 +138,7 @@ const DE_SERVER = [
   [/^model too large for the 3D preview$/, "Modell zu groß"], [/^print status sensor of ha-bambulab not found or disabled$/,
     "Statussensor von ha-bambulab fehlt oder ist deaktiviert"],
 ];
-const LANG = navigator.language.toLowerCase().startsWith("de") ? "de" : "en";
+const LANG = { de: "de", en: "en" }[document.documentElement.dataset.lang] || (navigator.language.toLowerCase().startsWith("de") ? "de" : "en");
 
 function t(text, values = {}) {
   return ((LANG === "de" && DE[text]) || EN[text] || text).replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m);

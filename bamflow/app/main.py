@@ -37,6 +37,7 @@ class App:
         for d in ("uploads", "jobs"):
             (DATA / d).mkdir(parents=True, exist_ok=True)
         options = _read_json(DATA / "options.json")  # configuration page of the app in HA
+        self.theme, self.language = options.get("theme", "system"), options.get("language", "system")
         self.install_card = options.get("install_card", False)
         self.keep_jobs, self.keep_models = options.get("keep_jobs", 10), options.get("keep_models", 20)
         _prune(DATA / "jobs", self.keep_jobs)
@@ -431,7 +432,9 @@ async def guard(request: web.Request, handler):
 
 @routes.get("/")
 async def index(request):
-    return web.FileResponse(WEB / "index.html")
+    app: App = request.app[APP]
+    page = (WEB / "index.html").read_text().replace("<html ", f'<html data-theme="{app.theme}" data-lang="{app.language}" ', 1)
+    return web.Response(text=page, content_type="text/html")
 
 
 @routes.get("/api/meta")

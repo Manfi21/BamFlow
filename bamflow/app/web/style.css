@@ -1,9 +1,9 @@
-:root { --bg: #f3f6f3; --card: #fff; --fg: #1c211d; --muted: #5c665e; --accent: #1f5c33; --fill: #1f5c33; --on-fill: #fff; --err: #c62828;
-  --warn: #b45309; --line: #d5ddd6; --soft: #e8f1ea; color-scheme: light dark; accent-color: var(--fill); }
-@media (prefers-color-scheme: dark) {
-  :root { --bg: #0d120f; --card: #161d18; --fg: #e1e6e2; --muted: #9dab9f; --accent: #86c796; --fill: #2a6b3d; --err: #ff8a80;
-    --warn: #ffb74d; --line: #2d3a31; --soft: #1d2a21; }
-}
+:root { --bg: light-dark(#f7f7f7, #111); --card: light-dark(#fff, #1c1c1c); --fg: light-dark(#1f5c33, #8fd0a0); --muted: light-dark(#666, #a0a0a0);
+  --accent: var(--fg); --fill: light-dark(#1f5c33, #2a6b3d); --on-fill: #fff; --err: light-dark(#c62828, #ff8a80);
+  --warn: light-dark(#b45309, #ffb74d); --line: light-dark(#ddd, #383838); --soft: light-dark(#f0f0f0, #282828);
+  color-scheme: light dark; accent-color: var(--fill); }
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, sans-serif; }
 header { background: var(--card); border-bottom: 1px solid var(--line); padding: 12px 16px 0; }

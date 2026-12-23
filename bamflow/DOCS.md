@@ -28,7 +28,8 @@ Headless BambuStudio slicing inside Home Assistant. Prints are sent through the 
 
 ## Usage
 
-The page follows the browser language (German or English) and its light or dark mode.
+The page follows the browser language (German or English) and its light or dark mode, unless set in the
+[configuration](#configuration).
 
 | Tab | Content |
 |---|---|
@@ -56,6 +57,8 @@ The page follows the browser language (German or English) and its light or dark 
 
 | Option | Default | Meaning |
 |---|---|---|
+| `theme` | system | `system`, `light` or `dark` |
+| `language` | system | `system`, `en` or `de` |
 | `install_card` | off | install the [dashboard card](#dashboard-card) at the start and keep it up to date |
 | `keep_jobs` | 10 | finished slice jobs kept with sliced file and slicer log |
 | `keep_models` | 20 | uploaded and downloaded models kept |

@@ -542,6 +542,13 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((r.status, len(self.supervisor.prints)), (200, 1))
         self.assertIn("(PLA from AMS 1 / 1: PETG #FFFFFF)", logs.output[0])
 
+    async def test_theme_and_language_options(self):
+        page = await (await self.client.get("/")).text()
+        self.assertIn('<html data-theme="system" data-lang="system" lang="en">', page)
+        (self.root / "data/options.json").write_text(json.dumps({"theme": "dark", "language": "de"}))
+        app = self.main.App()
+        self.assertEqual((app.theme, app.language), ("dark", "de"))
+
     async def test_card_installation(self):
         config = self.root / "config"
         config.mkdir()

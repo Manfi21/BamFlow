@@ -9,9 +9,11 @@ Home Assistant, queues the prints and starts them through the Bambu Lab integrat
 ## Contents
 
 - [Benefits](#benefits)
+- [Screenshots](#screenshots)
 - [Features](#features)
 - [How a print works](#how-a-print-works)
 - [Requirements](#requirements)
+- [Restrictions by Bambu Lab](#restrictions-by-bambu-lab)
 - [Installation](#installation)
 - [Dashboard card](#dashboard-card)
 - [Documentation](#documentation)
@@ -26,6 +28,16 @@ Home Assistant, queues the prints and starts them through the Bambu Lab integrat
 | No PC with BambuStudio at hand | slicing runs on the Home Assistant host |
 | Printer in LAN-only mode | prints are sent over the local network |
 | Controls and slicing in different apps | BamFlow as a card next to the printer cards on one dashboard |
+
+## Screenshots
+
+| Model, filament and AMS tray | Print queue |
+|---|---|
+| <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/print-light.png"><img src="docs/images/print.png" alt="Print tab with 3D preview and AMS trays"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/pipeline-light.png"><img src="docs/images/pipeline.png" alt="Pipeline tab with running and waiting print"></picture> |
+
+| Adjustments for one print | G-code in 3D |
+|---|---|
+| <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/adjustments-light.png"><img src="docs/images/adjustments.png" alt="Adjustments with supports, walls and infill"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/gcode-light.png"><img src="docs/images/gcode.png" alt="G-code preview by line type and layer"></picture> |
 
 ## Features
 
@@ -57,6 +69,31 @@ Home Assistant, queues the prints and starts them through the Bambu Lab integrat
 - Printer in LAN-only mode with Developer Mode
 - Mosquitto broker app and MQTT integration
 - Tested printer: P1S with AMS
+
+## Restrictions by Bambu Lab
+
+Printer firmware from X1C 01.08.05.00, P1 01.08.02.00 and A1 01.05.00.00 restricts control by third-party software.
+
+| | Cloud connected | LAN-only with Developer Mode |
+|---|---|---|
+| Printer status and AMS in BamFlow | yes | yes |
+| Slicing, G-code preview, download of the sliced file | yes | yes |
+| Print start by BamFlow | no, refused with a message | yes |
+| Bambu Handy and cloud monitoring | yes | no |
+
+Details: [ha-bambulab, firmware and authorization](https://github.com/greghesp/ha-bambulab#bambu-lab-firmware-and-authorization).
+
+A Bambu account is optional, also with a printer in LAN-only mode:
+
+| Function | Without account | With account |
+|---|---|---|
+| STL and 3MF upload, slicing, printing | yes | yes |
+| MakerWorld search | yes | yes |
+| MakerWorld download and favorites | no | yes |
+| Synced presets, filament library | no | yes |
+
+- The login of ha-bambulab is used if it has one. It expires; after that, log in again there or in BamFlow.
+- The Bambu cloud and MakerWorld interfaces are unofficial and can change or be blocked at any time.
 
 ## Installation
 

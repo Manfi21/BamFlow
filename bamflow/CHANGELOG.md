@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.12
+
+- Options for theme (system, light, dark) and language (system, English, German)
+- Neutral grey and white backgrounds, text in the green theme color
+
 ## 0.3.11
 
 - Option **Install BamFlow card**: the app installs the dashboard card and keeps it up to date
