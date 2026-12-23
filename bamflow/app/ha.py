@@ -121,7 +121,8 @@ async def _sensors(serial: str, keys: tuple) -> dict[str, dict]:
     """HA states of ha-bambulab printer sensors by key; missing or disabled sensors are left out."""
     wanted = {f"{serial}_{key}": key for key in keys}
     entities = {wanted[e["unique_id"]]: e["entity_id"] for e in _storage("core.entity_registry")["entities"]
-                if e.get("platform") == DOMAIN and e["unique_id"] in wanted and not e.get("disabled_by")}
+                if e.get("platform") == DOMAIN and e["unique_id"] in wanted and not e.get("disabled_by")
+                and not e["entity_id"].startswith("switch.")}  # the camera switch has the unique_id of the camera
 
     async def read(s, entity_id):
         async with s.get(f"{SUPERVISOR}/core/api/states/{entity_id}") as r:

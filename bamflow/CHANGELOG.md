@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.16
+
+- Fixed: camera snapshot in notifications, the camera switch was read instead of the camera
+
 ## 0.3.15
 
 - Notifications: camera snapshot taken when the print finishes, cover image if the camera delivers no picture

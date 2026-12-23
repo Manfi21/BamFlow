@@ -39,7 +39,7 @@ def fake_storage(path: Path) -> None:
          for key in ("print_status", "print_progress", "remaining_time", "current_layer", "total_layers", "nozzle_temp",
                      "target_nozzle_temp", "bed_temp", "subtask_name", "mqtt_encryption", "developer_lan_mode")]
     entities += [{"entity_id": e, "unique_id": f"{SERIAL}_{key}", "platform": "bambu_lab", "device_id": "dev1"}
-                 for e, key in (("camera.p1s", "camera"), ("image.p1s", "cover_image"))]
+                 for e, key in (("camera.p1s", "camera"), ("switch.p1s_camera", "camera"), ("image.p1s", "cover_image"))]
     for name, data in (("core.config_entries", {"entries": entries}), ("core.device_registry", {"devices": devices}),
                        ("core.entity_registry", {"entities": entities}), ("core.config", {"language": "de"})):
         (path / name).write_text(json.dumps({"data": data}))
