@@ -172,7 +172,8 @@ class CloudLoginTest(unittest.IsolatedAsyncioTestCase):
 
 class RenderTest(unittest.TestCase):
     def test_numpy_runs_on_basic_cpus(self):
-        self.assertLessEqual(set(np._core._multiarray_umath.__cpu_baseline__), {"SSE", "SSE2", "SSE3"})
+        basic = {"SSE", "SSE2", "SSE3", "NEON", "NEON_FP16", "NEON_VFPV4", "ASIMD"}  # every x86-64 / every arm64 CPU
+        self.assertLessEqual(set(np._core._multiarray_umath.__cpu_baseline__), basic)
 
     def test_front_triangle_is_visible(self):
         x = np.array([[0, 8, 0], [0, 8, 0], [1, 3, 1]], float)
