@@ -13,6 +13,7 @@ Headless BambuStudio slicing inside Home Assistant. Prints are sent through the 
 - [Presets](#presets)
 - [Account data](#account-data)
 - [Transfer and print start](#transfer-and-print-start)
+- [Dashboard card](#dashboard-card)
 - [Entities](#entities)
 - [Limitations](#limitations)
 
@@ -79,6 +80,8 @@ One queue per printer, kept across restarts.
 | `empty` | nothing to do |
 
 - The printer must be idle for a release. Nothing starts without a release.
+- **Remove** and **Clear pipeline** only change the queue, they do not stop the printer. Not possible during the transfer.
+- Slice jobs are deleted one by one or with **Delete all finished**; prints in the pipeline keep their own copy.
 - The AMS mapping is fixed when a print is added; check the trays if filaments were changed since.
 
 Phone notification with release (replace the printer name in the entity ids and the notify service):
@@ -142,6 +145,20 @@ The app only reads this data; the remaining weight is not reduced by prints of t
 | all used filaments on the external spool | `use_ams: false` |
 | mixed AMS and external spool | refused |
 
+## Dashboard card
+
+`bamflow-card.js` shows the complete page on a dashboard.
+
+1. Copy [bamflow-card.js](https://github.com/Manfi21/BamFlow/blob/main/bamflow/bamflow-card.js) to `/homeassistant/www/`.
+   If the folder `www` is new, restart Home Assistant.
+2. Settings → Dashboards → ⋮ → Resources → add `/local/bamflow-card.js` as JavaScript module, then reload the browser.
+3. Dashboard → Edit → Add card → **BamFlow**.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `height` | `85vh` | height of the card, any CSS length |
+| `app` | found through the sidebar entry, else `local_bamflow` | app slug, from the address of the app page |
+
 ## Entities
 
 Device **BamFlow** (MQTT Discovery):
@@ -163,6 +180,5 @@ Device **BamFlow** (MQTT Discovery):
 - MakerWorld and Bambu cloud APIs are unofficial; they may change or be blocked by Cloudflare.
 - H2D/H2D Pro dual nozzle: no nozzle assignment per filament; only the main external spool is offered.
 - Printer TLS certificate is not verified for the FTPS fallback (LAN only).
-- Progress is reported per step, not per slicing percentage.
 - The 3D preview shows the base color of each part, not painted colors; models with more than 300 MB geometry have none.
-- STL prints have no preview image on the printer: the CLI cannot render thumbnails without a display.
+- Pictures drawn by the app (STL, 3MF without picture) show the base color of each part.

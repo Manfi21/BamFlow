@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.8
+
+- Dashboard card with the complete BamFlow page (`bamflow-card.js`)
+
 ## 0.3.7
 
 - App starts again on machines with a basic CPU type (KVM/Proxmox default)

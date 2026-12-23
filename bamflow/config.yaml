@@ -1,5 +1,5 @@
 name: BamFlow
-version: "0.3.7"
+version: "0.3.8"
 slug: bamflow
 description: Headless slicing and print queue for Bambu Lab printers (unofficial, works with ha-bambulab)
 arch:
