@@ -8,7 +8,9 @@ import logging
 import os
 import re
 import shutil
+import socket
 import ssl
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -132,6 +134,42 @@ async def _sensors(serial: str, keys: tuple) -> dict[str, dict]:
 def status_entity(serial: str) -> str | None:
     return next((e["entity_id"] for e in _storage("core.entity_registry")["entities"] if e.get("platform") == DOMAIN
                  and e["unique_id"] == f"{serial}_print_status" and not e.get("disabled_by")), None)
+
+
+def app_slug() -> str:
+    return socket.gethostname().replace("-", "_")
+
+
+async def picture(serial: str, live: bool) -> str | None:
+    """Path of a camera snapshot (live) or the cover image, as the companion app loads it."""
+    sensors = await _sensors(serial, ("camera", "cover_image") if live else ("cover_image",))
+    if camera := sensors.get("camera", {}).get("entity_id"):
+        try:
+            return await _snapshot(serial, camera)
+        except (OSError, aiohttp.ClientError, PrinterError) as err:  # TimeoutError is an OSError
+            log.warning("no camera snapshot, cover image used: %s", err or type(err).__name__)
+    cover = sensors.get("cover_image", {})
+    if cover.get("entity_id") and cover["state"] not in ("unavailable", "unknown"):
+        return f"/api/image_proxy/{cover['entity_id']}"
+    return None
+
+
+async def _snapshot(serial: str, camera: str) -> str:
+    """Saved in the media folder: both phone systems load it from there, only with a login. Keeps one per printer."""
+    async with aiohttp.ClientSession(headers=_headers(), timeout=aiohttp.ClientTimeout(total=20)) as s:
+        async with s.get(f"{SUPERVISOR}/core/api/camera_proxy/{camera}") as r:
+            data = await r.read()
+            # The camera entity is available even if the printer sends no pictures.
+            if r.status != 200 or not data:
+                raise PrinterError(f"{camera}: HTTP {r.status}, {len(data)} bytes")
+    folder = CACHE_ROOT.parent / "bamflow"
+    folder.mkdir(exist_ok=True)
+    file = folder / f"{serial}-{time.time_ns()}.jpg"  # new name: phones keep pictures by address
+    file.write_bytes(data)
+    for old in folder.glob(f"{serial}-*.jpg"):
+        if old != file:
+            old.unlink(missing_ok=True)
+    return f"/media/local/bamflow/{file.name}"
 
 
 def language() -> str:

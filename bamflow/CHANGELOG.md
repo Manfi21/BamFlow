@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.15
+
+- Notifications: camera snapshot taken when the print finishes, cover image if the camera delivers no picture
+
+## 0.3.14
+
+- Notifications: tapping opens BamFlow, camera picture when a print has finished, cover image when it failed, was canceled or paused
+- Notifications: reasons of errors in German
+- The dashboard card finds the app again after a change between the local and the GitHub version
+
 ## 0.3.13
 
 - Phone notifications as options: print finished, errors, pause, print started and slicing

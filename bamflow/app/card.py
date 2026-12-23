@@ -3,7 +3,6 @@
 import asyncio
 import hashlib
 import logging
-import socket
 from pathlib import Path
 
 from . import ha
@@ -18,7 +17,7 @@ log = logging.getLogger(__name__)
 def _url() -> str:
     """The query makes browsers load a changed card and tells it the app slug (host name of the container)."""
     version = hashlib.sha256(SOURCE.read_bytes()).hexdigest()[:8]
-    return f"{URL}?app={socket.gethostname().replace('-', '_')}&v={version}"
+    return f"{URL}?app={ha.app_slug()}&v={version}"
 
 
 async def _call(ws, number: int, **command) -> list | dict:

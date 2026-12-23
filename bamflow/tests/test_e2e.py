@@ -38,6 +38,8 @@ def fake_storage(path: Path) -> None:
     ] + [{"entity_id": f"sensor.{key}", "unique_id": f"{SERIAL}_{key}", "platform": "bambu_lab", "device_id": "dev1"}
          for key in ("print_status", "print_progress", "remaining_time", "current_layer", "total_layers", "nozzle_temp",
                      "target_nozzle_temp", "bed_temp", "subtask_name", "mqtt_encryption", "developer_lan_mode")]
+    entities += [{"entity_id": e, "unique_id": f"{SERIAL}_{key}", "platform": "bambu_lab", "device_id": "dev1"}
+                 for e, key in (("camera.p1s", "camera"), ("image.p1s", "cover_image"))]
     for name, data in (("core.config_entries", {"entries": entries}), ("core.device_registry", {"devices": devices}),
                        ("core.entity_registry", {"entities": entities}), ("core.config", {"language": "de"})):
         (path / name).write_text(json.dumps({"data": data}))
@@ -51,18 +53,26 @@ class FakeSupervisor:
         self.resources = []
         self.notifications = []
         self.notifier = None
+        self.camera = b"jpeg 1"
         self.status = "idle"
         self.sensors = {"nozzle_temp": "25", "target_nozzle_temp": "0", "bed_temp": "24"}
         self.app = web.Application()
         self.app.add_routes([
             web.get("/core/api/states/{entity}", self.state),
+            web.get("/core/api/camera_proxy/camera.p1s", self.snapshot),
             web.get("/core/websocket", self.websocket),
             web.post("/core/api/bambu_lab/ensure_cache_file", self.ensure),
             web.post("/core/api/services/bambu_lab/print_project_file", self.print_file),
             web.post("/core/api/services/notify/mobile_app_test", self.notify),
         ])
 
+    async def snapshot(self, request):
+        return web.Response(body=self.camera, status=200 if self.camera else 500)
+
     async def state(self, request):
+        if request.match_info["entity"] in ("camera.p1s", "image.p1s"):
+            return web.json_response({"entity_id": request.match_info["entity"], "state": "idle"
+                                      if request.match_info["entity"] == "camera.p1s" else "2026-12-23T10:00:00"})
         if request.match_info["entity"] == "sensor.print_status":
             return web.json_response({"state": self.status})
         key = request.match_info["entity"].removeprefix("sensor.")
@@ -605,6 +615,16 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
             await wait(lambda: len(sent) == 2)
             self.assertEqual(sent[1]["message"], "Fertig: a\nAls Nächstes: b (1 h 48 min, 71 g). Ist die Platte leer?")
             self.assertEqual(state()["last_finished"], "a")
+            def snapshots():
+                return {f"/media/local/bamflow/{f.name}": f.read_bytes() for f in (ha.CACHE_ROOT.parent / "bamflow").iterdir()}
+            self.assertEqual(sent[0]["data"]["image"], "/api/image_proxy/image.p1s")
+            self.assertEqual(snapshots(), {sent[1]["data"]["image"]: b"jpeg 1"})
+            self.supervisor.camera = b"jpeg 2"
+            newer = await ha.picture(SERIAL, live=True)
+            self.assertEqual(snapshots(), {newer: b"jpeg 2"})  # the older one is deleted
+            self.assertEqual({s["data"]["clickAction"] for s in sent}, {f"/app/{ha.app_slug()}"})
+            self.supervisor.camera = b""  # available, but the printer sends no pictures
+            self.assertEqual(await ha.picture(SERIAL, live=True), "/api/image_proxy/image.p1s")
             tap = sent[1]["data"]["actions"][0]["action"]
             await event("mobile_app_notification_action", action=tap)
             await wait(lambda: len(self.supervisor.prints) == 2)
@@ -623,7 +643,7 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
             await self.pipeline.remove(SERIAL, state()["items"][0]["id"])
             await event("mobile_app_notification_action", action=tap)
             await wait(lambda: len(sent) == 5)
-            self.assertIn("Nächster Druck nicht gestartet", sent[4]["message"])
+            self.assertEqual(sent[4]["message"], "Nächster Druck nicht gestartet: Die Pipeline hat sich geändert, bitte in BamFlow nachsehen")
             self.assertEqual((len(self.supervisor.prints), len(state()["items"])), (2, 1))
         finally:
             listener.cancel()

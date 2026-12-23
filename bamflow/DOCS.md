@@ -112,7 +112,10 @@ BamFlow sends notifications to phones with the Home Assistant companion app. No 
 - Applies to all printers of ha-bambulab, also to prints that were not started by BamFlow.
 - The button only starts the print named in the notification. If the start is refused (e.g. other material in the tray),
   the reason comes as a notification.
-- Language: option `language`, with `system` the language of Home Assistant. Reasons of errors are in English.
+- Tapping the notification opens BamFlow.
+- Picture: camera snapshot taken when the print finishes (cover image if the camera delivers none), cover image when it
+  failed, was canceled or paused. The last snapshot of each printer is kept in `/media/bamflow`.
+- Language: option `language`, with `system` the language of Home Assistant. Unknown reasons of errors are in English.
 - Own automations: use the [entities](#entities) of BamFlow and the device triggers of ha-bambulab.
 
 ## Presets
@@ -176,7 +179,7 @@ Card options:
 | Option | Default | Meaning |
 |---|---|---|
 | `height` | `85vh` | height of the card, any CSS length |
-| `app` | set by the installation, else found through the sidebar entry | app slug, from the address of the app page |
+| `app` | found automatically | app slug, from the address of the app page |
 
 ## Entities
 

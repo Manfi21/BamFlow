@@ -273,5 +273,17 @@ def cube_stl(size: float) -> str:
     return f"solid cube\n{body}endsolid cube\n"
 
 
+class NotifyTest(unittest.TestCase):
+    def test_german_reasons(self):
+        from app.notify import reason_de
+        self.assertEqual(reason_de("print start failed: every used filament needs a tray"),
+                         "Druckstart fehlgeschlagen: Jedes verwendete Filament braucht ein Fach")
+        self.assertEqual(reason_de("sliced for PLA, but AMS 1 / 1 holds PETG"),
+                         "Gesliced für PLA, in AMS 1 / 1 ist aber PETG. Zum Bestätigen BamFlow öffnen")
+        self.assertEqual(reason_de("P1S is not ready (status: offline)"), "P1S ist nicht bereit (Status: offline)")
+        self.assertEqual(reason_de("sliced for PLA, but A holds PETG; sliced for ABS, but B holds PLA").count("Gesliced für"), 2)
+        self.assertEqual(reason_de("something {new}"), "something {new}")
+
+
 if __name__ == "__main__":
     unittest.main()

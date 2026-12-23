@@ -39,6 +39,34 @@ TEXTS = {
         "sliced": "Geslicet: {name} ({time}, {weight} g)", "slice_failed": "Slicen fehlgeschlagen: {name}: {error}",
     },
 }
+# German reasons, as in web/i18n.js: only those that can reach a notification.
+REASONS_DE = [
+    (r"print start failed: (.*)", "Druckstart fehlgeschlagen: {}"),
+    (r"printer did not start the print", "Der Drucker hat den Druck nicht gestartet"),
+    (r"app restarted during the print start, check the printer", "App wurde während des Druckstarts neu gestartet, bitte Drucker prüfen"),
+    (r"pipeline has changed, try again", "Die Pipeline hat sich geändert, bitte in BamFlow nachsehen"),
+    (r"a print of the pipeline is still running", "Ein Druck der Pipeline läuft noch"),
+    (r"pipeline is empty", "Die Pipeline ist leer"),
+    (r"(.*) is not ready \(status: (.*)\)", "{} ist nicht bereit (Status: {})"),
+    (r"(.*) blocks print starts: .*", "{} blockiert den Druckstart: LAN-Only und Developer Mode am Drucker einschalten"),
+    (r"sliced for (.+), but (.+) holds (.+)", "Gesliced für {}, in {} ist aber {}. Zum Bestätigen BamFlow öffnen"),
+    (r"One of the plate is empty or has no object fully inside it.*", "Das Modell passt nicht vollständig auf die Druckplatte oder ist zu hoch"),
+    (r"Layer height cannot exceed nozzle diameter", "Die Schichthöhe ist größer als der Düsendurchmesser"),
+    (r"Plate \d+: (.+) does not support filament (.+)", "Die Druckplatte {} ist für Filament {} nicht geeignet"),
+    (r"The input model file to the slicer can not be parsed\.", "Die Modelldatei ist leer oder beschädigt"),
+    (r"every used filament needs a tray", "Jedes verwendete Filament braucht ein Fach"),
+    (r"mixing external spool and AMS is not supported", "Externe Spule und AMS lassen sich nicht mischen"),
+]
+
+
+def reason_de(reason: str) -> str:
+    """Unknown reasons stay in English."""
+    if reason.startswith("sliced for ") and "; " in reason:  # one part per tray
+        return "; ".join(reason_de(part) for part in reason.split("; "))
+    for pattern, text in REASONS_DE:
+        if match := re.fullmatch(pattern, reason, re.S):
+            return text.format(*(reason_de(g) for g in match.groups()))
+    return reason
 
 
 def parse_phones(text: str) -> list[str]:
@@ -67,7 +95,10 @@ class Notifier:
 
     def text(self, key: str, **values) -> str:
         language = ha.language() if self.language == "system" else self.language
-        return TEXTS["de" if language.startswith("de") else "en"][key].format(**values)
+        german = language.startswith("de")
+        if german and "error" in values:
+            values["error"] = reason_de(str(values["error"]))
+        return TEXTS["de" if german else "en"][key].format(**values)
 
     def _background(self, coroutine) -> None:
         """A failed notification must not disturb jobs or the pipeline."""
@@ -80,11 +111,15 @@ class Notifier:
         if not task.cancelled() and task.exception():
             log.warning("notification: %s", task.exception())
 
-    async def _send(self, title: str, message: str, tag: str, actions: list[dict] | None = None) -> None:
+    async def _send(self, title: str, message: str, tag: str, actions: list[dict] | None = None, image: str | None = None) -> None:
         """A newer notification with the same tag replaces the older one on the phone."""
+        page = f"/app/{ha.app_slug()}"
+        data = {"tag": tag, "actions": actions or [], "clickAction": page, "url": page}  # Android, iOS
+        if image:
+            data["image"] = image
         for phone in self.phones:
             try:
-                await ha.notify(phone, {"title": title, "message": message, "data": {"tag": tag, "actions": actions or []}})
+                await ha.notify(phone, {"title": title, "message": message, "data": data})
             except (ha.PrinterError, aiohttp.ClientError, TimeoutError) as err:
                 log.warning("notification to %s: %s", phone, err or type(err).__name__)
 
@@ -160,6 +195,12 @@ class Notifier:
         current = self.pipeline.state(serial)["current"]
         name = current["name"] if current else (await ha.live_status(serial))["subtask_name"] or "?"
         text, actions = self.text(key, name=name), []
+        image = None
+        if key != "started":  # ha-bambulab still has the picture of the last print then
+            try:
+                image = await ha.picture(serial, live=key == "finished")
+            except (OSError, aiohttp.ClientError, ValueError) as err:  # TimeoutError is an OSError
+                log.warning("notification without picture: %s", err or type(err).__name__)
         if key == "finished":
             for _ in range(20):  # the pipeline sees the end of its print a few seconds later
                 if not self.pipeline.state(serial)["current"]:
@@ -170,7 +211,7 @@ class Notifier:
                 item = state["items"][0]
                 text += "\n" + self.text("next", name=item["name"], **_amounts(item))
                 actions = [{"action": f"{ACTION}|{serial}|{item['id']}", "title": self.text("release")}]
-        await self._send(title, text, tag, actions)
+        await self._send(title, text, tag, actions, image)
 
     async def _tapped(self, action: str) -> None:
         prefix, _, rest = action.partition("|")

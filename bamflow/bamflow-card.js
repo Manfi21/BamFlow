@@ -1,7 +1,9 @@
 // Dashboard card with the complete BamFlow page. HA serves app pages only with an ingress session, which the
 // built-in webpage card does not create.
 const REFRESH_MS = 60000;
-const INSTALLED_APP = new URL(import.meta.url).searchParams.get("app");  // set by the install button
+const NOT_RUNNING = "app is not running";
+const INSTALLED_APP = new URL(import.meta.url).searchParams.get("app");  // set by the installation
+const KNOWN_APPS = ["local_bamflow", "b3bcd4cd_bamflow"];  // local folder, GitHub repository
 
 class BamflowCard extends HTMLElement {
   setConfig(config) {
@@ -30,22 +32,39 @@ class BamflowCard extends HTMLElement {
     document.removeEventListener("visibilitychange", this.refresh);
   }
 
-  get app() {
-    return this.config.app || INSTALLED_APP || Object.keys(this._hass.panels || {}).find(p => p.endsWith("_bamflow")) || "local_bamflow";
+  get apps() {
+    if (this.config.app) return [this.config.app];
+    const panels = Object.keys(this._hass.panels || {}).filter(p => p.endsWith("_bamflow"));
+    return [...new Set([INSTALLED_APP, ...panels, ...KNOWN_APPS].filter(Boolean))];
   }
 
   refresh = async () => {
     if (!this._hass || !this.config || document.hidden || this.busy) return;
     this.busy = true;
     try {
-      await this.renewSession();
-      if (!this.frame) await this.open();
+      if (this.frame) await this.renewSession();
+      else await this.openFirst();
     } catch (err) {
-      if (!this.frame) this.show(`BamFlow (${this.app}): ${err.message || err}`);
+      if (!this.frame) this.show(err.message || String(err));
     } finally {
       this.busy = false;
     }
   };
+
+  // The installed app can have been replaced by the one of another source.
+  async openFirst() {
+    const errors = [];
+    for (this.app of this.apps) {
+      try {
+        this.session = "";
+        await this.renewSession();
+        return await this.open();
+      } catch (err) {
+        errors.push(`BamFlow (${this.app}): ${err.message || err}`);
+      }
+    }
+    throw new Error(errors.find(e => e.endsWith(NOT_RUNNING)) || errors[0]);
+  }
 
   async renewSession() {
     const type = "supervisor/ingress/";
@@ -60,7 +79,7 @@ class BamflowCard extends HTMLElement {
 
   async open() {
     const info = await this._hass.callWS({ type: "supervisor/ingress/info", slug: this.app });
-    if (info.state !== "started" || !info.ingress_url) throw new Error("app is not running");
+    if (info.state !== "started" || !info.ingress_url) throw new Error(NOT_RUNNING);
     this.frame = document.createElement("iframe");
     this.frame.title = "BamFlow";
     this.frame.src = info.ingress_url;
