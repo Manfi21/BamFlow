@@ -13,7 +13,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import applog, ha, mesh, slicer, tweaks
+from . import applog, card, ha, mesh, slicer, tweaks
 from .cloud import BambuCloud, CloudError, spool_warnings
 from .mqtt import Entities
 from .pipeline import Pipeline
@@ -37,6 +37,7 @@ class App:
         for d in ("uploads", "jobs"):
             (DATA / d).mkdir(parents=True, exist_ok=True)
         options = _read_json(DATA / "options.json")  # configuration page of the app in HA
+        self.install_card = options.get("install_card", False)
         self.keep_jobs, self.keep_models = options.get("keep_jobs", 10), options.get("keep_models", 20)
         _prune(DATA / "jobs", self.keep_jobs)
         self.profiles = Profiles(PROFILES_DIR)
@@ -823,6 +824,8 @@ async def download(request):
 async def start_background(webapp: web.Application) -> None:
     app: App = webapp[APP]
     tasks = [asyncio.create_task(app.worker()), asyncio.create_task(app.pipeline.run())]
+    if app.install_card:
+        tasks.append(asyncio.create_task(card.run()))
     if os.environ.get("SUPERVISOR_TOKEN"):
         try:
             credentials = await ha.mqtt_credentials()

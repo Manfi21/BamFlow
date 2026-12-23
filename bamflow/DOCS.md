@@ -56,6 +56,7 @@ The page follows the browser language (German or English) and its light or dark 
 
 | Option | Default | Meaning |
 |---|---|---|
+| `install_card` | off | install the [dashboard card](#dashboard-card) at the start and keep it up to date |
 | `keep_jobs` | 10 | finished slice jobs kept with sliced file and slicer log |
 | `keep_models` | 20 | uploaded and downloaded models kept |
 
@@ -149,17 +150,26 @@ The app only reads this data; the remaining weight is not reduced by prints of t
 
 ## Dashboard card
 
-`bamflow-card.js` shows the complete page on a dashboard.
+The card shows the complete page on a dashboard.
 
-1. Copy [bamflow-card.js](https://github.com/Manfi21/BamFlow/blob/main/bamflow/bamflow-card.js) to `/homeassistant/www/`.
-   If the folder `www` is new, restart Home Assistant.
-2. Settings → Dashboards → ⋮ → Resources → add `/local/bamflow-card.js` as JavaScript module, then reload the browser.
+1. App page → Configuration → switch on **Install BamFlow card**, save and restart the app.
+2. Reload the dashboard in the browser. If the log says that the folder `www` is new, restart Home Assistant first.
 3. Dashboard → Edit → Add card → **BamFlow**.
+
+| Item | Detail |
+|---|---|
+| Written | `/homeassistant/www/bamflow-card.js` and one entry in Settings → Dashboards → ⋮ → Resources |
+| Rights | Home Assistant grants write access only for the whole configuration folder; the app writes no other file there |
+| Resources managed in YAML | not possible, add `/local/bamflow-card.js` as JavaScript module there; the file is copied |
+| Without the option | copy [bamflow-card.js](https://github.com/Manfi21/BamFlow/blob/main/bamflow/bamflow-card.js) to `www` and add the resource by hand |
+| Removal | delete the resource entry and the file; uninstalling the app does not remove them |
+
+Card options:
 
 | Option | Default | Meaning |
 |---|---|---|
 | `height` | `85vh` | height of the card, any CSS length |
-| `app` | found through the sidebar entry, else `local_bamflow` | app slug, from the address of the app page |
+| `app` | set by the installation, else found through the sidebar entry | app slug, from the address of the app page |
 
 ## Entities
 

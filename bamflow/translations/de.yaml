@@ -1,4 +1,7 @@
 configuration:
+  install_card:
+    name: BamFlow-Karte installieren
+    description: Kopiert die Dashboard-Karte beim Start nach www, trägt sie als Dashboard-Ressource ein und hält sie aktuell. Ausschalten entfernt sie nicht.
   keep_jobs:
     name: Aufbewahrte Slice-Aufträge
     description: Ältere fertige Aufträge werden mit geslicter Datei und Slicer-Protokoll gelöscht. Die Pipeline ist nicht betroffen.

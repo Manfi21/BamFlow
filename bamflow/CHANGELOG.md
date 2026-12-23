@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.11
+
+- Option **Install BamFlow card**: the app installs the dashboard card and keeps it up to date
+- The app has write access to the Home Assistant configuration folder, used only for `www/bamflow-card.js` with this option
+- Dark green theme, icon and logo
+
 ## 0.3.9
 
 - STL prints have the color of the chosen spool in picture and G-code

@@ -1,6 +1,7 @@
 """Home Assistant side: ha-bambulab printers and AMS trays, transfer to the printer, print start."""
 
 import asyncio
+import contextlib
 import ftplib
 import json
 import logging
@@ -233,13 +234,20 @@ def check_materials(used: list[tuple[dict, dict]]) -> None:
 
 # --- transfer and print ----------------------------------------------------------------------------------------
 
+@contextlib.asynccontextmanager
+async def websocket():
+    """Authenticated WebSocket connection to Home Assistant."""
+    async with aiohttp.ClientSession() as s, s.ws_connect(f"{SUPERVISOR}/core/websocket") as ws:
+        await ws.receive_json()
+        await ws.send_json({"type": "auth", "access_token": os.environ.get("SUPERVISOR_TOKEN", "")})
+        await ws.receive_json()
+        yield ws
+
+
 async def _watch_upload(name: str, on_progress: Callable[[int], None]) -> None:
     """Report the upload progress events of ha-bambulab for a file; without them only the display is missing."""
     try:
-        async with aiohttp.ClientSession() as s, s.ws_connect(f"{SUPERVISOR}/core/websocket") as ws:
-            await ws.receive_json()
-            await ws.send_json({"type": "auth", "access_token": os.environ.get("SUPERVISOR_TOKEN", "")})
-            await ws.receive_json()
+        async with websocket() as ws:
             await ws.send_json({"id": 1, "type": "subscribe_events", "event_type": "bambu_upload_progress"})
             async for message in ws:
                 data = message.json().get("event", {}).get("data", {})

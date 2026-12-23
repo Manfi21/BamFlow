@@ -13,11 +13,12 @@ import unittest
 import zipfile
 import zlib
 from pathlib import Path
+from unittest import mock
 
-from aiohttp import FormData, web
+from aiohttp import FormData, WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 
-from app import ha, slicer
+from app import card, ha, slicer
 from tests.test_app import PROFILES, cube_stl
 
 SERIAL = "01P00A000000001"
@@ -46,6 +47,7 @@ class FakeSupervisor:
         self.cache_root = cache_root
         self.prints = []
         self.websockets = []
+        self.resources = []
         self.status = "idle"
         self.sensors = {"nozzle_temp": "25", "target_nozzle_temp": "0", "bed_temp": "24"}
         self.app = web.Application()
@@ -83,7 +85,19 @@ class FakeSupervisor:
         await ws.send_json({"type": "auth_required"})
         await ws.receive_json()
         await ws.send_json({"type": "auth_ok"})
-        assert (await ws.receive_json())["event_type"] == "bambu_upload_progress"
+        command = await ws.receive_json()
+        while command["type"].startswith("lovelace/resources/"):
+            fields = {k: v for k, v in command.items() if k not in ("id", "type", "resource_id")}
+            if command["type"].endswith("/create"):
+                self.resources.append({"id": "r1", **fields})
+            elif command["type"].endswith("/update"):
+                next(r for r in self.resources if r["id"] == command["resource_id"]).update(fields)
+            await ws.send_json({"id": command["id"], "type": "result", "success": True, "result": self.resources})
+            message = await ws.receive()
+            if message.type != WSMsgType.TEXT:
+                return ws
+            command = message.json()
+        assert command["event_type"] == "bambu_upload_progress"
         self.websockets.append(ws)
         async for _ in ws:
             pass
@@ -527,6 +541,25 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(*self.pipeline.tasks)
         self.assertEqual((r.status, len(self.supervisor.prints)), (200, 1))
         self.assertIn("(PLA from AMS 1 / 1: PETG #FFFFFF)", logs.output[0])
+
+    async def test_card_installation(self):
+        config = self.root / "config"
+        config.mkdir()
+        (config / "configuration.yaml").write_text("x")
+        with mock.patch.object(card, "WWW", config / "www"), mock.patch("socket.gethostname", return_value="abc-bamflow"):
+            await card.run()
+            entry = self.supervisor.resources[0]
+            self.assertRegex(entry["url"], r"^/local/bamflow-card\.js\?app=abc_bamflow&v=[0-9a-f]{8}$")
+            self.assertEqual(entry["res_type"], "module")
+            url, entry["url"] = entry["url"], "/local/bamflow-card.js"  # added by hand
+            (config / "www/bamflow-card.js").write_text("old")
+            await card.run()
+            with self.assertNoLogs("app.card"):
+                await card.run()
+        self.assertEqual([r["url"] for r in self.supervisor.resources], [url])
+        self.assertEqual((config / "www/bamflow-card.js").read_bytes(), card.SOURCE.read_bytes())
+        self.assertEqual({str(p.relative_to(config)) for p in config.rglob("*")},
+                         {"configuration.yaml", "www", "www/bamflow-card.js"})
 
     async def test_3mf_for_other_printer_uses_equivalent_presets(self):
         # Project made for the X1C, sliced for the P1S with the presets of the 3MF.

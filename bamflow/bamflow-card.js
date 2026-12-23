@@ -1,6 +1,7 @@
 // Dashboard card with the complete BamFlow page. HA serves app pages only with an ingress session, which the
 // built-in webpage card does not create.
 const REFRESH_MS = 60000;
+const INSTALLED_APP = new URL(import.meta.url).searchParams.get("app");  // set by the install button
 
 class BamflowCard extends HTMLElement {
   setConfig(config) {
@@ -30,7 +31,7 @@ class BamflowCard extends HTMLElement {
   }
 
   get app() {
-    return this.config.app || Object.keys(this._hass.panels || {}).find(p => p.endsWith("_bamflow")) || "local_bamflow";
+    return this.config.app || INSTALLED_APP || Object.keys(this._hass.panels || {}).find(p => p.endsWith("_bamflow")) || "local_bamflow";
   }
 
   refresh = async () => {

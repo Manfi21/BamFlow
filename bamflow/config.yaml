@@ -1,5 +1,5 @@
 name: BamFlow
-version: "0.3.9"
+version: "0.3.11"
 slug: bamflow
 description: Headless slicing and print queue for Bambu Lab printers (unofficial, works with ha-bambulab)
 arch:
@@ -15,15 +15,17 @@ homeassistant_api: true
 services:
   - mqtt:need
 map:
-  # ha-bambulab config entries and device/entity registry (read only)
+  # Read: ha-bambulab config entries, device and entity registry. Write: only www/bamflow-card.js, option install_card
   - type: homeassistant_config
-    read_only: true
+    read_only: false
   # ha-bambulab file cache: /media/ha-bambulab/<serial>/prints
   - type: media
     read_only: false
 options:
+  install_card: false
   keep_jobs: 10
   keep_models: 20
 schema:
+  install_card: bool
   keep_jobs: int(1,100)
   keep_models: int(1,200)

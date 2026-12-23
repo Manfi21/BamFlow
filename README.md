@@ -1,5 +1,7 @@
 # BamFlow for Home Assistant
 
+![BamFlow](bamflow/logo.png)
+
 Slice and print on a Bambu Lab printer from the browser or phone, without a PC. BamFlow runs BambuStudio inside
 Home Assistant, queues the prints and starts them through the Bambu Lab integration
 ([ha-bambulab](https://github.com/greghesp/ha-bambulab)).
@@ -58,7 +60,9 @@ Home Assistant, queues the prints and starts them through the Bambu Lab integrat
 
 ## Installation
 
-1. Settings → Apps → App store → ⋮ → Repositories → add `https://github.com/Manfi21/BamFlow`.
+[![Add the repository to Home Assistant](https://my.home-assistant.io/badges/supervisor_add_addon_repository.svg)](https://my.home-assistant.io/redirect/supervisor_add_addon_repository/?repository_url=https%3A%2F%2Fgithub.com%2FManfi21%2FBamFlow)
+
+1. Use the button, or Settings → Apps → App store → ⋮ → Repositories → add `https://github.com/Manfi21/BamFlow`.
 2. Install **BamFlow**. The image is built on the host, this takes some minutes.
 3. Start it and open it from the sidebar.
 

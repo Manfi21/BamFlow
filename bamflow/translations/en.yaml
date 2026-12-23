@@ -1,4 +1,7 @@
 configuration:
+  install_card:
+    name: Install BamFlow card
+    description: Copies the dashboard card to www at the start, adds it to the dashboard resources and keeps it up to date. Switching off does not remove it.
   keep_jobs:
     name: Kept slice jobs
     description: Older finished jobs with their sliced file and slicer log are deleted. The pipeline is not affected.

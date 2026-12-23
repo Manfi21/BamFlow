@@ -25,7 +25,8 @@
 | Path | Content |
 |---|---|
 | `repository.yaml` | app repository metadata |
-| `bamflow/config.yaml` | app manifest (ingress, HA API, MQTT, `/homeassistant` ro, `/media` rw) |
+| `bamflow/config.yaml` | app manifest (ingress, HA API, MQTT, `/homeassistant` rw, `/media` rw) |
+| `bamflow/icon.png`, `bamflow/logo.png` | app store pictures; icon source: `docs/images/icon.svg` |
 | `bamflow/Dockerfile` | Ubuntu 24.04, BambuStudio AppImage (SHA-256 checked), Python venv |
 | `bamflow/app/main.py` | aiohttp web UI/API, job queue, select defaults |
 | `bamflow/app/render.py` | plate picture for sliced files without one |
@@ -39,7 +40,8 @@
 | `bamflow/app/mqtt.py` | MQTT Discovery entities |
 | `bamflow/app/mesh.py` | 3MF plate geometry for the 3D preview |
 | `bamflow/app/web/` | ingress page: `app.js`, `viewer.js` (3D preview), `gcode.js` (G-code parser), `i18n.js` (German texts), `style.css` |
-| `bamflow/bamflow-card.js` | dashboard card: ingress session and frame for the web UI; not part of the image |
+| `bamflow/bamflow-card.js` | dashboard card: ingress session and frame for the web UI |
+| `bamflow/app/card.py` | installs the dashboard card (option `install_card`) |
 | `bamflow/tests/` | unit, CLI integration and end-to-end tests |
 
 ## Development

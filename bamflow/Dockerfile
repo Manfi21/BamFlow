@@ -40,7 +40,7 @@ WORKDIR /app
 COPY requirements.txt /app/
 RUN python3 -m venv /venv && /venv/bin/pip install --no-cache-dir -r requirements.txt
 
-COPY config.yaml CHANGELOG.md /app/
+COPY config.yaml CHANGELOG.md bamflow-card.js /app/
 COPY app /app/app
 COPY tests /app/tests
 # Flattened system presets in <type>_full/, where the CLI resolves presets of 3MF projects.
