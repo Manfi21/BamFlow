@@ -129,6 +129,15 @@ async def _sensors(serial: str, keys: tuple) -> dict[str, dict]:
         return dict(zip(entities, await asyncio.gather(*(read(s, e) for e in entities.values()))))
 
 
+def status_entity(serial: str) -> str | None:
+    return next((e["entity_id"] for e in _storage("core.entity_registry")["entities"] if e.get("platform") == DOMAIN
+                 and e["unique_id"] == f"{serial}_print_status" and not e.get("disabled_by")), None)
+
+
+def language() -> str:
+    return _storage("core.config").get("language", "en")
+
+
 async def print_status(serial: str) -> str:
     """Printer state from ha-bambulab (idle, prepare, running, pause, finish, failed, offline, ...)."""
     sensors = await _sensors(serial, ("print_status",))
@@ -237,7 +246,7 @@ def check_materials(used: list[tuple[dict, dict]]) -> None:
 @contextlib.asynccontextmanager
 async def websocket():
     """Authenticated WebSocket connection to Home Assistant."""
-    async with aiohttp.ClientSession() as s, s.ws_connect(f"{SUPERVISOR}/core/websocket") as ws:
+    async with aiohttp.ClientSession() as s, s.ws_connect(f"{SUPERVISOR}/core/websocket", heartbeat=30) as ws:
         await ws.receive_json()
         await ws.send_json({"type": "auth", "access_token": os.environ.get("SUPERVISOR_TOKEN", "")})
         await ws.receive_json()
@@ -301,6 +310,13 @@ async def start_print(p: dict, filepath: str, plate: int, use_ams: bool, ams_map
         async with s.post(f"{SUPERVISOR}/core/api/services/{DOMAIN}/print_project_file", json=data) as r:
             if r.status != 200:
                 raise PrinterError(f"print_project_file: HTTP {r.status} {(await r.text())[:300]}")
+
+
+async def notify(name: str, data: dict) -> None:
+    async with aiohttp.ClientSession(headers=_headers(), timeout=aiohttp.ClientTimeout(total=20)) as s:
+        async with s.post(f"{SUPERVISOR}/core/api/services/notify/{name}", json=data) as r:
+            if r.status != 200:
+                raise PrinterError(f"notify.{name}: HTTP {r.status} {(await r.text())[:200]}")
 
 
 async def mqtt_credentials() -> dict:

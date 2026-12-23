@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.13
+
+- Phone notifications as options: print finished, errors, pause, print started and slicing
+- Button in the notification starts the next print when the plate is empty
+- Pipeline sensor: print time and weight of the next print, material warning, last finished print
+
 ## 0.3.12
 
 - Options for theme (system, light, dark) and language (system, English, German)

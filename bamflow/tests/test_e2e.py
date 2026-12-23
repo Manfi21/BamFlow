@@ -19,6 +19,7 @@ from aiohttp import FormData, WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 
 from app import card, ha, slicer
+from app.notify import Notifier
 from tests.test_app import PROFILES, cube_stl
 
 SERIAL = "01P00A000000001"
@@ -38,7 +39,7 @@ def fake_storage(path: Path) -> None:
          for key in ("print_status", "print_progress", "remaining_time", "current_layer", "total_layers", "nozzle_temp",
                      "target_nozzle_temp", "bed_temp", "subtask_name", "mqtt_encryption", "developer_lan_mode")]
     for name, data in (("core.config_entries", {"entries": entries}), ("core.device_registry", {"devices": devices}),
-                       ("core.entity_registry", {"entities": entities})):
+                       ("core.entity_registry", {"entities": entities}), ("core.config", {"language": "de"})):
         (path / name).write_text(json.dumps({"data": data}))
 
 
@@ -48,6 +49,8 @@ class FakeSupervisor:
         self.prints = []
         self.websockets = []
         self.resources = []
+        self.notifications = []
+        self.notifier = None
         self.status = "idle"
         self.sensors = {"nozzle_temp": "25", "target_nozzle_temp": "0", "bed_temp": "24"}
         self.app = web.Application()
@@ -56,6 +59,7 @@ class FakeSupervisor:
             web.get("/core/websocket", self.websocket),
             web.post("/core/api/bambu_lab/ensure_cache_file", self.ensure),
             web.post("/core/api/services/bambu_lab/print_project_file", self.print_file),
+            web.post("/core/api/services/notify/mobile_app_test", self.notify),
         ])
 
     async def state(self, request):
@@ -97,12 +101,22 @@ class FakeSupervisor:
             if message.type != WSMsgType.TEXT:
                 return ws
             command = message.json()
+        if command.get("event_type") == "bambu_lab_event":
+            self.subscriptions = [command, await ws.receive_json(), await ws.receive_json()]
+            self.notifier = ws
+            async for _ in ws:
+                pass
+            return ws
         assert command["event_type"] == "bambu_upload_progress"
         self.websockets.append(ws)
         async for _ in ws:
             pass
         self.websockets.remove(ws)
         return ws
+
+    async def notify(self, request):
+        self.notifications.append(await request.json())
+        return web.json_response([])
 
     async def print_file(self, request):
         self.prints.append(await request.json())
@@ -548,6 +562,94 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         (self.root / "data/options.json").write_text(json.dumps({"theme": "dark", "language": "de"}))
         app = self.main.App()
         self.assertEqual((app.theme, app.language), ("dark", "de"))
+
+    async def test_notifications_and_release_from_the_phone(self):
+        source = self.root / "x.gcode.3mf"
+        source.write_bytes(b"x")
+        item = {"plate": 1, "objects": 1, "prediction_s": 6480, "weight_g": 71.2, "use_ams": True, "ams_mapping": "1",
+                "options": {}, "filaments": [{"id": 1, "type": "PLA"}]}
+        await self.pipeline.add(SERIAL, source, [dict(item, name=n) for n in "abc"], {})
+        notifier = Notifier({"notify_phones": "notify.mobile_app_test, not valid!"}, self.pipeline)
+        self.webapp[self.main.APP].notifier = notifier
+        self.assertEqual(notifier.phones, ["mobile_app_test"])
+        sent = self.supervisor.notifications
+
+        async def event(kind, **data):
+            await self.supervisor.notifier.send_json({"id": 1, "type": "event", "event": {
+                "event_type": kind, "data": {"device_id": "dev1", **data}}})
+
+        async def wait(condition):
+            async with asyncio.timeout(15):
+                while not condition():
+                    await asyncio.sleep(0.02)
+
+        def state():
+            return self.pipeline.state(SERIAL)
+
+        listener = asyncio.create_task(notifier.run())
+        try:
+            await wait(lambda: self.supervisor.notifier)
+            self.assertEqual(self.supervisor.subscriptions[2]["trigger"]["entity_id"], ["sensor.print_status"])
+            await self.pipeline.release(SERIAL)
+            await wait(lambda: state()["current"]["state"] == "printing")
+            self.supervisor.status = "running"
+            await self.pipeline.poll()
+            await event("bambu_lab_event", type="event_print_started")  # switched off
+            await self.supervisor.notifier.send_json({"id": 3, "type": "event", "event": {
+                "variables": {"trigger": {"entity_id": "sensor.print_status"}}}})
+            await wait(lambda: len(sent) == 1)
+            self.assertEqual((sent[0]["title"], sent[0]["message"]), ("Workshop P1S", "Druck pausiert: a"))
+            self.supervisor.status = "finish"
+            await event("bambu_lab_event", type="event_print_finished")
+            await self.pipeline.poll()
+            await wait(lambda: len(sent) == 2)
+            self.assertEqual(sent[1]["message"], "Fertig: a\nAls Nächstes: b (1 h 48 min, 71 g). Ist die Platte leer?")
+            self.assertEqual(state()["last_finished"], "a")
+            tap = sent[1]["data"]["actions"][0]["action"]
+            await event("mobile_app_notification_action", action=tap)
+            await wait(lambda: len(self.supervisor.prints) == 2)
+            await wait(lambda: state()["current"]["state"] == "printing")
+            self.supervisor.status = "running"
+            await self.pipeline.poll()
+            self.supervisor.status = "failed"
+            await event("bambu_lab_event", type="event_print_failed")
+            await wait(lambda: len(sent) == 3)
+            await self.pipeline.poll()
+            self.assertEqual(state()["state"], "halted")
+            await event("bambu_lab_event", type="event_printer_error", code="0300_0100", error="Heizbett")
+            await wait(lambda: len(sent) == 4)
+            self.assertEqual([s["message"] for s in sent[2:]], ["Druck fehlgeschlagen: b", "Fehler 0300_0100: Heizbett"])
+            # An old notification must not release another print.
+            await self.pipeline.remove(SERIAL, state()["items"][0]["id"])
+            await event("mobile_app_notification_action", action=tap)
+            await wait(lambda: len(sent) == 5)
+            self.assertIn("Nächster Druck nicht gestartet", sent[4]["message"])
+            self.assertEqual((len(self.supervisor.prints), len(state()["items"])), (2, 1))
+        finally:
+            listener.cancel()
+
+    async def test_job_notifications_never_disturb_the_job(self):
+        notifier = Notifier({"notify_phones": "mobile_app_test, mobile_app_gone", "notify_start": True, "language": "en"}, self.pipeline)
+        with self.assertLogs("app.notify", "WARNING") as logs:
+            notifier.job({"id": "1", "file": "a.stl", "state": "error", "message": "too large"})
+            notifier.job({"id": "2", "file": "b.stl", "state": "done", "report": {"prediction_s": 3600, "weight_g": 5}})
+            notifier.job({"id": "3", "state": "done"})  # incomplete
+            await asyncio.wait(set(notifier.tasks))
+            await asyncio.sleep(0)
+        self.assertEqual({s["message"] for s in self.supervisor.notifications},
+                         {"Slicing failed: a.stl: too large", "Sliced: b.stl (1 h 0 min, 5 g)"})
+        self.assertEqual(len(logs.output), 3)
+
+    async def test_material_warning_of_the_next_print(self):
+        source = self.root / "x.gcode.3mf"
+        source.write_bytes(b"x")
+        item = {"name": "x", "plate": 1, "objects": 1, "prediction_s": 60, "weight_g": 1, "use_ams": True,
+                "ams_mapping": "0", "options": {}, "filaments": [{"id": 1, "type": "PLA"}]}
+        await self.pipeline.add(SERIAL, source, [item], {})
+        app = self.webapp[self.main.APP]
+        published = json.loads(app.entities.retained[f"bamflow/pipeline/{SERIAL}"])
+        self.assertEqual(published["material_warning"], "sliced for PLA, but AMS 1 / 1 holds PETG")
+        self.assertEqual((published["next_print_time_s"], published["next_weight_g"]), (60, 1))
 
     async def test_card_installation(self):
         config = self.root / "config"

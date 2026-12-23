@@ -15,6 +15,7 @@ FREE = ("idle", "finish", "failed")
 ACTIVE = ("prepare", "slicing", "running", "pause")
 START_TIMEOUT_S = 900
 POLL_S = 5
+STOPPED = "print stopped"
 log = logging.getLogger(__name__)
 
 
@@ -37,7 +38,8 @@ class Pipeline:
         q = self._queue(serial)
         state = ("halted" if q["error"] else q["current"]["state"] if q["current"]
                  else "waiting" if q["items"] else "empty")
-        return {"state": state, "error": q["error"], "current": q["current"], "items": q["items"]}
+        return {"state": state, "error": q["error"], "current": q["current"], "items": q["items"],
+                "last_finished": q.get("last_finished", "")}
 
     async def _save(self, serial: str) -> None:
         tmp = self.store.with_suffix(".tmp")
@@ -168,10 +170,10 @@ class Pipeline:
             elif status in FREE and item["seen"]:
                 if status == "finish":
                     self._delete(item)
-                    q["current"] = None
+                    q["current"], q["last_finished"] = None, item["name"]
                     log.info("print finished: %s, plate %s", item["name"], item["plate"])
                 else:
-                    self._halt(q, f"print stopped (status: {status})")
+                    self._halt(q, f"{STOPPED} (status: {status})")
             elif status in FREE and time.time() - item["started"] > START_TIMEOUT_S:
                 self._halt(q, "printer did not start the print")
             else:

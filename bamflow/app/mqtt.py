@@ -119,12 +119,15 @@ class Entities:
                             self._config(f"release_{serial}", f"{printer} plate empty, print next",
                                          command_topic=f"{BASE}/button/release_{serial}/press", icon="mdi:check-bold"))
 
-    async def publish_pipeline(self, serial: str, state: dict) -> None:
+    async def publish_pipeline(self, serial: str, state: dict, warning: str) -> None:
+        following = state["items"][0] if state["items"] else {}
         name = lambda i: f"{i['name']} (plate {i['plate']})"
         await self._publish(f"{BASE}/pipeline/{serial}", {
             "state": state["state"], "waiting": len(state["items"]), "error": state["error"],
             "current": name(state["current"]) if state["current"] else "",
-            "next": name(state["items"][0]) if state["items"] else "",
+            "next": name(following) if following else "",
+            "next_print_time_s": following.get("prediction_s"), "next_weight_g": following.get("weight_g"),
+            "material_warning": warning, "last_finished": state["last_finished"],
         })
 
     async def publish_job(self, job: dict) -> None:

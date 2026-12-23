@@ -36,6 +36,7 @@
 | `bamflow/app/cloud.py` | Bambu login, synced presets, MakerWorld download |
 | `bamflow/app/ha.py` | ha-bambulab printers/AMS, cache upload, FTPS fallback, print start |
 | `bamflow/app/pipeline.py` | persistent print queue per printer, release, status tracking |
+| `bamflow/app/notify.py` | phone notifications: events of ha-bambulab over WebSocket, release from the phone |
 | `bamflow/app/applog.py` | app log file, slicer logs |
 | `bamflow/app/mqtt.py` | MQTT Discovery entities |
 | `bamflow/app/mesh.py` | 3MF plate geometry for the 3D preview |

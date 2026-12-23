@@ -16,6 +16,7 @@ from aiohttp import web
 from . import applog, card, ha, mesh, slicer, tweaks
 from .cloud import BambuCloud, CloudError, spool_warnings
 from .mqtt import Entities
+from .notify import Notifier
 from .pipeline import Pipeline
 from .profiles import CLOUD_TYPES, Profiles
 
@@ -50,6 +51,7 @@ class App:
         self.tasks: set[asyncio.Task] = set()
         self.cloud_cache: tuple[float, dict] = (0.0, {})
         self.pipeline = Pipeline(DATA / "pipeline", self.on_pipeline)
+        self.notifier = Notifier(options, self.pipeline)
         self.entities = Entities(VERSION, self.on_select, self.print_last, self.pipeline.release)
 
     # --- presets -----------------------------------------------------------------------------------------------
@@ -175,8 +177,10 @@ class App:
                     await self.enqueue(job)
                 else:
                     await self.update(job, "done", 100, "sliced")
+                self.notifier.job(job)
             except Exception as err:  # every failure ends the job visibly
                 await self.update(job, "error", job["progress"], str(err))
+                self.notifier.job(job)
             finally:
                 self.queue.task_done()
 
@@ -340,7 +344,30 @@ class App:
             return [f"filament library not checked: {err}"]
 
     async def on_pipeline(self, serial: str) -> None:
-        await self.entities.publish_pipeline(serial, self.pipeline.state(serial))
+        self.notifier.pipeline_changed(serial)
+        warning = await self.material_warning(serial)
+        await self.entities.publish_pipeline(serial, self.pipeline.state(serial), warning)
+
+    async def material_warning(self, serial: str) -> str:
+        """Another material than sliced in a tray of the next print."""
+        items = self.pipeline.state(serial)["items"]
+        if not items:
+            return ""
+        try:
+            async with asyncio.timeout(5):
+                ha.check_materials(ha.used_trays(items[0], await ha.trays(serial)))
+        except ha.ConfirmError as err:
+            return str(err)
+        except Exception as err:  # only the attribute is missing
+            log.warning("material of the next print not checked: %s", err or type(err).__name__)
+        return ""
+
+    async def refresh_pipelines(self) -> None:
+        """Spools can be changed while prints are waiting."""
+        while True:
+            await asyncio.sleep(60)
+            for serial in [s for s, q in self.pipeline.queues.items() if q["items"]]:
+                await self.on_pipeline(serial)
 
     def add_job(self, job: dict) -> dict:
         job.update(id=uuid.uuid4().hex, state="queued", progress=0, message="queued", created=time.time())
@@ -829,6 +856,8 @@ async def start_background(webapp: web.Application) -> None:
     tasks = [asyncio.create_task(app.worker()), asyncio.create_task(app.pipeline.run())]
     if app.install_card:
         tasks.append(asyncio.create_task(card.run()))
+    if app.notifier.phones:
+        tasks.append(asyncio.create_task(app.notifier.run()))
     if os.environ.get("SUPERVISOR_TOKEN"):
         try:
             credentials = await ha.mqtt_credentials()
@@ -837,7 +866,7 @@ async def start_background(webapp: web.Application) -> None:
             for p in ha.printers():
                 await app.entities.setup_pipeline(p["serial"], p["name"])
                 await app.on_pipeline(p["serial"])
-            tasks.append(asyncio.create_task(app.entities.run(credentials)))
+            tasks += [asyncio.create_task(app.entities.run(credentials)), asyncio.create_task(app.refresh_pipelines())]
         except Exception as err:
             log.warning("HA entities disabled: %s", err)
     webapp[TASKS] = tasks

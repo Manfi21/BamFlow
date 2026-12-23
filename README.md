@@ -51,7 +51,8 @@ Home Assistant, queues the prints and starts them through the Bambu Lab integrat
 | Print queue | one per printer, kept across restarts, stops after a failed print |
 | Check before printing | G-code in 3D by layer, print time, filament use, slicer warnings |
 | Filament library | spools of the Bambu account, warning when a spool does not hold enough |
-| Home Assistant | sensors and buttons through MQTT for automations and notifications |
+| Notifications | print finished with a button for the next print, errors, pause, start; chosen in the app configuration |
+| Home Assistant | sensors and buttons through MQTT for own automations |
 | Interface | German and English, light and dark, phone and desktop |
 
 ## How a print works
@@ -106,7 +107,17 @@ A Bambu account is optional, also with a printer in LAN-only mode:
 ## Dashboard card
 
 The card shows the complete BamFlow page on a dashboard, for example next to the cards of ha-bambulab.
-Setup: [Dashboard card](bamflow/DOCS.md#dashboard-card).
+
+1. App page → Configuration → switch on **Install BamFlow card**, save and restart the app.
+2. Reload the dashboard in the browser with Ctrl+F5.
+3. Dashboard → Edit → Add card → **BamFlow**, or add it as YAML (**Manual** card):
+
+```yaml
+type: custom:bamflow-card
+height: 85vh  # optional, any CSS length
+```
+
+Details: [Dashboard card](bamflow/DOCS.md#dashboard-card).
 
 ## Documentation
 

@@ -10,6 +10,7 @@ Headless BambuStudio slicing inside Home Assistant. Prints are sent through the 
 - [Configuration](#configuration)
 - [Copies](#copies)
 - [Print pipeline](#print-pipeline)
+- [Notifications](#notifications)
 - [Presets](#presets)
 - [Account data](#account-data)
 - [Transfer and print start](#transfer-and-print-start)
@@ -60,6 +61,9 @@ The page follows the browser language (German or English) and its light or dark 
 | `theme` | system | `system`, `light` or `dark` |
 | `language` | system | `system`, `en` or `de` |
 | `install_card` | off | install the [dashboard card](#dashboard-card) at the start and keep it up to date |
+| `notify_phones` | empty | notify actions of the phones, see [Notifications](#notifications) |
+| `notify_finished`, `notify_error`, `notify_pause` | on | see [Notifications](#notifications) |
+| `notify_start` | off | see [Notifications](#notifications) |
 | `keep_jobs` | 10 | finished slice jobs kept with sliced file and slicer log |
 | `keep_models` | 20 | uploaded and downloaded models kept |
 
@@ -90,31 +94,26 @@ One queue per printer, kept across restarts.
   **Print now** do not start such a print; the reason is in the log or at the job.
 - The AMS mapping is fixed when a print is added; check the trays if filaments were changed since.
 
-Phone notification with release (replace the printer name in the entity ids and the notify service):
+## Notifications
 
-```yaml
-triggers:
-  - trigger: state
-    entity_id: sensor.bamflow_PRINTER_pipeline
-    from: printing
-    to: [waiting, halted]
-actions:
-  - action: notify.mobile_app_PHONE
-    data:
-      message: "Print finished. Is the plate empty?"
-      data:
-        actions:
-          - action: PIPELINE_RELEASE
-            title: Plate is empty, print next
-  - wait_for_trigger:
-      - trigger: event
-        event_type: mobile_app_notification_action
-        event_data:
-          action: PIPELINE_RELEASE
-  - action: button.press
-    target:
-      entity_id: button.bamflow_PRINTER_plate_empty_print_next
-```
+BamFlow sends notifications to phones with the Home Assistant companion app. No automation is needed.
+
+1. Developer tools → Actions: type `notify` and note the action of the phone, e.g. `notify.mobile_app_pixel_9`.
+2. App page → Configuration → **Notifications: phones**: enter the name, several separated by commas.
+3. Choose the notifications, save and restart the app.
+
+| Option | Default | Sent when |
+|---|---|---|
+| `notify_finished` | on | a print has finished; if another one is waiting: its name, print time and weight, and the button **Plate is empty, print next** |
+| `notify_error` | on | a print failed or was canceled, printer error (print error, HMS) with code and text, pipeline stopped with the reason |
+| `notify_pause` | on | the printer pauses |
+| `notify_start` | off | a print has started, slicing has finished or failed |
+
+- Applies to all printers of ha-bambulab, also to prints that were not started by BamFlow.
+- The button only starts the print named in the notification. If the start is refused (e.g. other material in the tray),
+  the reason comes as a notification.
+- Language: option `language`, with `system` the language of Home Assistant. Reasons of errors are in English.
+- Own automations: use the [entities](#entities) of BamFlow and the device triggers of ha-bambulab.
 
 ## Presets
 
@@ -157,7 +156,12 @@ The card shows the complete page on a dashboard.
 
 1. App page → Configuration → switch on **Install BamFlow card**, save and restart the app.
 2. Reload the dashboard in the browser. If the log says that the folder `www` is new, restart Home Assistant first.
-3. Dashboard → Edit → Add card → **BamFlow**.
+3. Dashboard → Edit → Add card → **BamFlow**, or add it as YAML (**Manual** card):
+
+```yaml
+type: custom:bamflow-card
+height: 85vh  # optional, any CSS length
+```
 
 | Item | Detail |
 |---|---|
@@ -187,7 +191,7 @@ Device **BamFlow** (MQTT Discovery):
 | `sensor.bamflow_last_file` | file of the last slice |
 | `select.bamflow_printer/machine/process/filament` | defaults for the web UI |
 | `button.bamflow_print_last_job` | add the last sliced job to the pipeline and start it if the printer is free |
-| `sensor.bamflow_<printer>_pipeline` | pipeline state; attributes: waiting, current, next, error |
+| `sensor.bamflow_<printer>_pipeline` | pipeline state; attributes: waiting, current, next, next_print_time_s, next_weight_g, material_warning, last_finished, error |
 | `button.bamflow_<printer>_plate_empty_print_next` | release the next print |
 
 ## Limitations

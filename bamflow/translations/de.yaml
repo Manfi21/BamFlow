@@ -8,6 +8,21 @@ configuration:
   install_card:
     name: BamFlow-Karte installieren
     description: Kopiert die Dashboard-Karte beim Start nach www, trägt sie als Dashboard-Ressource ein und hält sie aktuell. Ausschalten entfernt sie nicht.
+  notify_phones:
+    name: "Benachrichtigungen: Handys"
+    description: "Notify-Aktion des Handys, mehrere mit Komma getrennt, z. B. mobile_app_pixel_9. Zu finden unter Entwicklerwerkzeuge → Aktionen nach Eingabe von notify. Leer: keine Benachrichtigungen."
+  notify_finished:
+    name: "Benachrichtigung: Druck fertig"
+    description: Mit Knopf, der bei leerer Platte den nächsten Druck der Pipeline startet.
+  notify_error:
+    name: "Benachrichtigung: Fehler"
+    description: Druck fehlgeschlagen oder abgebrochen, Druckerfehler, Pipeline angehalten.
+  notify_pause:
+    name: "Benachrichtigung: Druck pausiert"
+    description: Zum Beispiel, wenn das Filament leer ist.
+  notify_start:
+    name: "Benachrichtigung: Druckstart und Slicen"
+    description: Druck gestartet, Slicen fertig oder fehlgeschlagen.
   keep_jobs:
     name: Aufbewahrte Slice-Aufträge
     description: Ältere fertige Aufträge werden mit geslicter Datei und Slicer-Protokoll gelöscht. Die Pipeline ist nicht betroffen.

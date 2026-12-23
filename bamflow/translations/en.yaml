@@ -8,6 +8,21 @@ configuration:
   install_card:
     name: Install BamFlow card
     description: Copies the dashboard card to www at the start, adds it to the dashboard resources and keeps it up to date. Switching off does not remove it.
+  notify_phones:
+    name: "Notifications: phones"
+    description: "Notify action of the phone, several separated by commas, e.g. mobile_app_pixel_9. Shown in Developer tools → Actions after typing notify. Empty: no notifications."
+  notify_finished:
+    name: "Notification: print finished"
+    description: With a button that starts the next print of the pipeline once the plate is empty.
+  notify_error:
+    name: "Notification: errors"
+    description: Failed or canceled print, printer error, stopped pipeline.
+  notify_pause:
+    name: "Notification: print paused"
+    description: For example when the filament has run out.
+  notify_start:
+    name: "Notification: print started and slicing"
+    description: Print started, slicing finished or failed.
   keep_jobs:
     name: Kept slice jobs
     description: Older finished jobs with their sliced file and slicer log are deleted. The pipeline is not affected.
