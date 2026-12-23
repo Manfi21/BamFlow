@@ -210,7 +210,10 @@ class App:
         if info["kind"] == "stl":
             if not refs or not refs[0]:
                 raise ValueError("STL needs a filament preset")
-            filaments.append(await self.write_preset("filament", refs[0], out / "filament_1.json"))
+            preset = await self.write_preset("filament", refs[0], out / "filament_1.json")
+            if color := await self.tray_color(job):
+                _write_json(preset, json.loads(preset.read_text()) | {"filament_colour": [color]})
+            filaments.append(preset)
         else:
             for i, f in enumerate(info["filaments"]):
                 ref = refs[i] if i < len(refs) else None
@@ -266,6 +269,17 @@ class App:
         shutil.copyfile(output, DATA / "last_job.gcode.3mf")
         _write_json(DATA / "last_job.json", dict(job, output=str(DATA / "last_job.gcode.3mf")))
         await self.update(job, "sliced", 95, "sliced")
+
+    @staticmethod
+    async def tray_color(job: dict) -> str:
+        """Color of the chosen tray for an STL; without it the slicer uses its default green."""
+        if not job["printer"] or not job["mapping"]:
+            return ""
+        try:
+            return next((t["color"] for t in await ha.trays(job["printer"]) if t["slot"] == job["mapping"][0]), "")
+        except Exception as err:  # only the color is missing
+            log.warning("%s: tray color not read: %s", job["file"], err)
+            return ""
 
     @staticmethod
     def missing_images(job: dict, output: Path) -> dict[str, bytes]:
@@ -411,7 +425,7 @@ async def guard(request: web.Request, handler):
         return response
     except (ValueError, KeyError, CloudError, ha.PrinterError, slicer.SliceError) as err:
         log.warning("%s %s: %s", request.method, request.path, err)
-        return web.json_response({"error": str(err)}, status=400)
+        return web.json_response({"error": str(err), "confirm": isinstance(err, ha.ConfirmError)}, status=400)
 
 
 @routes.get("/")
@@ -746,7 +760,8 @@ async def printer_trays(request):
 @routes.post("/api/pipeline/{serial}/release")
 async def release(request):
     app: App = request.app[APP]
-    await app.pipeline.release(request.match_info["serial"])
+    body = await request.json() if request.can_read_body else {}
+    await app.pipeline.release(request.match_info["serial"], body.get("confirmed") is True)
     return web.json_response({"status": "ok"})
 
 

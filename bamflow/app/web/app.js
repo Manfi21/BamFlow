@@ -12,7 +12,7 @@ async function api(path, opts = {}) {
   }
   const r = await fetch(path, opts);
   const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(data.error || `HTTP ${r.status}`), { confirm: data.confirm });
   return data;
 }
 function esc(s) { return String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
@@ -244,7 +244,7 @@ function renderMapping(filaments) {
   $("mapping").onchange = e => { mapping[+e.target.dataset.i] = trays[+e.target.value].slot; warnMapping(filaments); };
   warnMapping(filaments);
 }
-// Different colors on one tray are printed in a single color.
+// Different colors on one tray are printed in a single color; another material is asked again at the start.
 function warnMapping(filaments) {
   const users = new Map();
   filaments.forEach((f, i) => { if (mapping[i] != null) users.set(mapping[i], [...users.get(mapping[i]) || [], i]); });
@@ -252,6 +252,11 @@ function warnMapping(filaments) {
     .filter(([, ids]) => new Set(ids.map(i => (filaments[i].color || "").toUpperCase())).size > 1)
     .map(([slot, ids]) => t("⚠ Filaments {ids} have different colors but use the same tray ({tray}): printed in one color.",
       { ids: ids.map(i => i + 1).join(", "), tray: trayLabel(trays.find(tray => tray.slot === slot)) }))
+    .concat(filaments.flatMap((f, i) => {
+      const tray = trays.find(tray => tray.slot === mapping[i]);
+      return tray?.type && f.type && tray.type.toUpperCase() !== f.type.toUpperCase()
+        ? t("⚠ Filament {n} is {type}, but {tray} holds {other}.", { n: i + 1, type: f.type, tray: trayLabel(tray), other: tray.type }) : [];
+    }))
     .concat(trays.length && filaments.some((f, i) => mapping[i] == null) ? t("Choose a tray.") : []).join(" ");
 }
 
@@ -521,7 +526,12 @@ $("pipeline-page").onclick = async e => {
   if (d.deleteJob || "deleteJobs" in d) closeAlert();
   showError("", "pipeline-error");
   button.disabled = true;
-  try { await api(...request); } catch (err) { showError(err, "pipeline-error"); }
+  try {
+    await api(...request).catch(err => {
+      if (!err.confirm) throw err;
+      if (confirm(`${tr(err.message)}\n\n${t("Start anyway?")}`)) return api(request[0], { json: { confirmed: true } });
+    });
+  } catch (err) { showError(err, "pipeline-error"); }
   button.disabled = false;
   poll();
 };

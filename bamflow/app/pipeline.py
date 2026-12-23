@@ -110,7 +110,7 @@ class Pipeline:
         q["items"], q["error"] = [], ""
         await self._save(serial)
 
-    async def release(self, serial: str) -> None:
+    async def release(self, serial: str, confirmed: bool = False) -> None:
         """The user confirms an empty plate: start the next print. Also resumes a halted pipeline."""
         printer = ha.printer(serial)
         status = await ha.print_status(serial)
@@ -123,13 +123,18 @@ class Pipeline:
             raise ha.PrinterError(f"{printer['name']} is not ready (status: {status})")
         if await ha.control_locked(serial):
             raise ha.PrinterError(f"{printer['name']} blocks print starts: turn on LAN-only and developer mode on the printer")
-        if q["current"] or not q["items"]:  # changed while waiting for HA
+        item = q["items"][0] if q["items"] else {}
+        used = ha.used_trays(item, await ha.trays(serial)) if item else []
+        if not confirmed:
+            ha.check_materials(used)
+        if q["current"] or not q["items"] or q["items"][0] is not item:  # changed while waiting for HA
             raise ha.PrinterError("pipeline has changed, try again")
-        item = q["items"].pop(0)
+        q["items"].pop(0)
         item.update(state="uploading", seen=False)
         q["current"], q["error"] = item, ""
         await self._save(serial)
-        log.info("%s: starting %s, plate %s", printer["name"], item["name"], item["plate"])
+        log.info("%s: starting %s, plate %s (%s)", printer["name"], item["name"], item["plate"],
+                 ", ".join(f"{f['type']} from {t['label']}: {t['type'] or '?'} {t['color']}" for f, t in used))
         task = asyncio.create_task(self._start(serial, printer, item))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)

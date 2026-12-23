@@ -82,6 +82,8 @@ One queue per printer, kept across restarts.
 - The printer must be idle for a release. Nothing starts without a release.
 - **Remove** and **Clear pipeline** only change the queue, they do not stop the printer. Not possible during the transfer.
 - Slice jobs are deleted one by one or with **Delete all finished**; prints in the pipeline keep their own copy.
+- If a spool holds another material than sliced, the start must be confirmed on the page. The Home Assistant button and
+  **Print now** do not start such a print; the reason is in the log or at the job.
 - The AMS mapping is fixed when a print is added; check the trays if filaments were changed since.
 
 Phone notification with release (replace the printer name in the entity ids and the notify service):

@@ -59,6 +59,8 @@ const DE = {
     "Nicht angemeldet. Nötig für eigene Profile, MakerWorld-Downloads und die Filamentbibliothek.",
   "Authenticator code": "Code aus der Authenticator-App", "Code from e-mail": "Code aus der E-Mail", "Default": "Standard",
   "From 3MF": "Aus der 3MF", "Filament {n}": "Filament {n}", "empty": "leer", "External": "Extern",
+  "⚠ Filament {n} is {type}, but {tray} holds {other}.": "⚠ Filament {n} ist {type}, in {tray} ist aber {other}.",
+  "Start anyway?": "Trotzdem starten?",
   "No AMS trays found.": "Keine AMS-Fächer gefunden.", "Choose a tray.": "Bitte ein Fach wählen.",
   "⚠ Filaments {ids} have different colors but use the same tray ({tray}): printed in one color.":
     "⚠ Die Filamente {ids} haben verschiedene Farben, nutzen aber dasselbe Fach ({tray}) und werden einfarbig gedruckt.",
@@ -108,6 +110,8 @@ const DE_SERVER = [
   [/^(\d+) plate\(s\) added to the pipeline of (.*?)(?:, (first print starting|not started: .*))?$/,
     (_, n, p, rest) => `${n} Platte(n) in der Pipeline von ${p}` + (rest ? `, ${tr(rest)}` : "")],
   [/^first print starting$/, "erster Druck startet"], [/^not started: (.*)$/, (_, m) => `nicht gestartet: ${tr(m)}`],
+  [/^sliced for .+ holds .+$/, m => m.split("; ").map(part => part.replace(/^sliced for (.+), but (.+) holds (.+)$/,
+    (_, a, tray, b) => `Gesliced für ${a}, in ${t(tray)} ist aber ${b}`)).join("; ")],
   [/^other prints are waiting$/, "andere Drucke warten"],
   [/^(.*) blocks print starts: .*$/, "$1 blockiert den Druckstart: LAN-Only und Developer Mode am Drucker einschalten"],
   [/^the file is being sent to the printer, try again afterwards$/, "Die Datei wird gerade übertragen, bitte danach erneut versuchen"],

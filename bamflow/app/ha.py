@@ -25,6 +25,10 @@ class PrinterError(Exception):
     pass
 
 
+class ConfirmError(PrinterError):
+    """The user can confirm and repeat the request."""
+
+
 def _storage(name: str) -> dict:
     return json.loads((STORAGE / name).read_text())["data"]
 
@@ -209,6 +213,22 @@ def ams_arguments(mapping: list, used_ids: list[int]) -> tuple[bool, str]:
         raise PrinterError("mixing external spool and AMS is not supported")
     values = [str(mapping[i]) if (i + 1) in used_ids else "-1" for i in range(len(mapping))]
     return True, ",".join(values)
+
+
+def used_trays(item: dict, available: list[dict]) -> list[tuple[dict, dict]]:
+    """(filament, tray) pairs of a print."""
+    trays_by_slot = {t["slot"]: t for t in available}
+    slots = item["ams_mapping"].split(",")
+    pairs = [(f, trays_by_slot.get(int(slots[f["id"] - 1]) if item["use_ams"] else EXTERNAL)) for f in item.get("filaments", [])]
+    return [(f, t) for f, t in pairs if t]
+
+
+def check_materials(used: list[tuple[dict, dict]]) -> None:
+    """Trays without a type are not checked."""
+    wrong = [f"sliced for {f['type']}, but {t['label']} holds {t['type']}" for f, t in used
+             if f["type"] and t["type"] and f["type"].upper() != t["type"].upper()]
+    if wrong:
+        raise ConfirmError("; ".join(wrong))
 
 
 # --- transfer and print ----------------------------------------------------------------------------------------

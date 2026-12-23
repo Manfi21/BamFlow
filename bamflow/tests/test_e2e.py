@@ -513,6 +513,21 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         cached = ha.CACHE_ROOT / SERIAL / "prints" / call["filepath"]
         self.assertTrue(cached.name.startswith(f"{cached.stat().st_size}-"))
 
+    async def test_other_material_needs_confirmation_and_stl_gets_tray_color(self):
+        info = await self.upload("cube.stl", cube_stl(20).encode())
+        job = await self.run_job({"file_id": info["file_id"], "printer": SERIAL, "machine": "Bambu Lab P1S 0.4 nozzle",
+                                  "process": "0.20mm Standard @BBL X1C", "filaments": ["Bambu PLA Basic @BBL P1S 0.4 nozzle"],
+                                  "print": "now", "mapping": [0]})  # PETG tray
+        self.assertIn("not started: sliced for PLA, but AMS 1 / 1 holds PETG", job["message"])
+        self.assertEqual(job["report"]["plates"][0]["filaments"][0]["color"], "#FFFFFF")
+        status, body = await self.release()
+        self.assertEqual((status, body["confirm"], self.supervisor.prints), (400, True, []))
+        with self.assertLogs("app.pipeline", "INFO") as logs:
+            r = await self.client.post(f"/api/pipeline/{SERIAL}/release", json={"confirmed": True})
+            await asyncio.gather(*self.pipeline.tasks)
+        self.assertEqual((r.status, len(self.supervisor.prints)), (200, 1))
+        self.assertIn("(PLA from AMS 1 / 1: PETG #FFFFFF)", logs.output[0])
+
     async def test_3mf_for_other_printer_uses_equivalent_presets(self):
         # Project made for the X1C, sliced for the P1S with the presets of the 3MF.
         out = self.root / "proj"

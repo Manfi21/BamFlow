@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.9
+
+- STL prints have the color of the chosen spool in picture and G-code
+- Question before the start when the spool holds another material than sliced
+- App log shows the spool of every started print
+
 ## 0.3.8
 
 - Dashboard card with the complete BamFlow page (`bamflow-card.js`)
