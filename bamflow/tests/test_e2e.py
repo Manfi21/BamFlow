@@ -15,10 +15,10 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from aiohttp import FormData, WSMsgType, web
+from aiohttp import ClientSession, FormData, WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 
-from app import card, ha, slicer
+from app import card, ha, remote, slicer
 from app.notify import Notifier
 from tests.test_app import PROFILES, cube_stl
 
@@ -513,6 +513,119 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
                 slicer.run = real_run
             self.assertEqual(job["state"], "done", job["message"])
             self.assertEqual([(p["plate"], p["objects"]) for p in job["report"]["plates"]], [(1, 1)] * 3)
+
+    async def slicer_service(self, key: str = "k" * 16) -> None:
+        """Real service on another port, used by the app."""
+        server = TestServer(remote.create_service("k" * 16))
+        await server.start_server()
+        self.addAsyncCleanup(server.close)
+        self.webapp[self.main.APP].remote = remote.RemoteSlicer(str(server.make_url("")), key)
+
+    async def test_slicing_on_another_computer(self):
+        def moves(job):
+            gcode = zipfile.ZipFile(job["output"]).read("Metadata/plate_1.gcode").decode()
+            return [line for line in gcode.splitlines() if not line.startswith(";")]
+
+        info = await self.upload("cube.stl", cube_stl(20).encode())
+        body = {"file_id": info["file_id"], "machine": "Bambu Lab P1S 0.4 nozzle", "process": "0.20mm Standard @BBL X1C",
+                "copies": 3, "filaments": ["Bambu PLA Basic @BBL P1S 0.4 nozzle"]}
+        local = await self.run_job(body)
+        await self.slicer_service()
+        # The app itself must not slice any more.
+        steps = []
+        app = self.webapp[self.main.APP]
+        progress = app.slicing_progress
+        app.slicing_progress = lambda job: lambda percent, step: (steps.append(step), progress(job)(percent, step))
+        far = await self.run_job(body)
+        self.assertEqual((local["state"], far["state"]), ("done", "done"), far["message"])
+        self.assertEqual(far["report"], local["report"])
+        self.assertEqual(moves(far), moves(local))
+        self.assertTrue(steps)
+        self.assertGreater((Path(far["output"]).parent / "slicer.log").stat().st_size, 20)
+        project = await self.upload("project.3mf", Path(far["output"]).read_bytes())
+        job = await self.run_job({"file_id": project["file_id"], "machine": "Bambu Lab P1S 0.4 nozzle"})
+        self.assertEqual(job["state"], "done", job["message"])  # 3MF with an empty filament entry
+        # The reason of the slicer arrives.
+        info = await self.upload("huge.stl", cube_stl(400).encode())
+        job = await self.run_job(body | {"file_id": info["file_id"], "copies": 1})
+        self.assertEqual(job["state"], "error")
+        self.assertIn("plate is empty or has no object fully inside", job["message"])
+
+    async def test_slicer_service_not_usable(self):
+        info = await self.upload("cube.stl", cube_stl(20).encode())
+
+        async def message(copies=1):
+            job = await self.run_job({"file_id": info["file_id"], "machine": "Bambu Lab P1S 0.4 nozzle", "copies": copies,
+                                      "process": "0.20mm Standard @BBL X1C", "filaments": ["Bambu PLA Basic @BBL P1S 0.4 nozzle"]})
+            self.assertEqual(job["state"], "error")
+            return job["message"]
+
+        await self.slicer_service(key="wrong")
+        self.assertEqual(await message(), "the slicer service does not accept the slicer key")
+        app = self.webapp[self.main.APP]
+        app.remote = remote.RemoteSlicer("127.0.0.1:1", "")
+        self.assertIn("slicer service http://127.0.0.1:1 not reachable", await message(copies=3))
+        for version, side in (("0.3.9", "the slicer service"), ("99.0.0", "the app")):
+            async def answer(request, version=version):
+                return web.json_response({"version": version})
+            other = web.Application()
+            other.router.add_get("/info", answer)
+            server = TestServer(other)
+            await server.start_server()
+            self.addAsyncCleanup(server.close)
+            app.remote = remote.RemoteSlicer(str(server.make_url("")), "")
+            self.assertEqual(await message(), f"the slicer service has version {version}, the app {remote.VERSION}: update {side}")
+        app.remote, slicer.BAMBU_STUDIO, real = None, "/missing", slicer.BAMBU_STUDIO
+        try:
+            self.assertIn("no slicer on this computer", await message())
+        finally:
+            slicer.BAMBU_STUDIO = real
+
+    async def test_service_checks_jobs_and_stops_the_slicer(self):
+        await self.slicer_service()
+        far = self.webapp[self.main.APP].remote
+        started, stopped = asyncio.Event(), asyncio.Event()
+
+        async def run(cmd, out_dir, on_progress):
+            started.set()
+            try:
+                await asyncio.sleep(60)
+            finally:
+                stopped.set()
+
+        async with ClientSession(headers={"Authorization": f"Bearer {far.key}"}) as s:
+            for name in ("../a.stl", "a.sh", ""):
+                form = FormData()
+                form.add_field("job", json.dumps({"name": name}))
+                form.add_field("model", b"x", filename="model")
+                async with s.post(f"{far.url}/slice", data=form) as r:
+                    self.assertEqual(r.status, 400, name)
+        model = self.root / "a.stl"
+        model.write_text(cube_stl(20))
+        real_run, slicer.run, remote.HEARTBEAT_S, real_beat = slicer.run, run, 0.5, remote.HEARTBEAT_S
+        try:
+            job = asyncio.create_task(far.slice(model, self.root, 1, [], [None], None, True, 1, lambda *a: None))
+            await asyncio.wait_for(started.wait(), 10)
+            job.cancel()  # app stopped or connection lost
+            await asyncio.wait_for(stopped.wait(), 10)
+        finally:
+            slicer.run, remote.HEARTBEAT_S = real_run, real_beat
+
+    async def test_canceled_slicer_process_ends(self):
+        out = self.root / "sleep"
+        out.mkdir()
+        fake = out / "slicer"
+        fake.write_text(f"#!/bin/sh\necho $$ > {out}/pid\nexec sleep 60\n")
+        fake.chmod(0o755)
+        job = asyncio.create_task(slicer.run([str(fake)], out))
+        while not (out / "pid").exists() or not (out / "pid").read_text().strip():
+            await asyncio.sleep(0.05)
+        pid = int((out / "pid").read_text())
+        job.cancel()
+        await asyncio.gather(job, return_exceptions=True)
+        await asyncio.sleep(0.5)
+        with self.assertRaises(ProcessLookupError):
+            os.kill(pid, 0)
 
     async def test_restart_during_upload_halts(self):
         from app.pipeline import Pipeline

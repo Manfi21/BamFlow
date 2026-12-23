@@ -65,7 +65,8 @@ Home Assistant, queues the prints and starts them through the Bambu Lab integrat
 
 ## Requirements
 
-- Home Assistant OS or Supervised on amd64 (BambuStudio has no Linux build for arm64)
+- Home Assistant OS or Supervised on amd64, or on ARM (64 bit) with an x86-64 computer in the network that does the slicing
+  (BambuStudio has no Linux build for arm64)
 - ha-bambulab 3.x with the printer set up locally
 - Printer in LAN-only mode with Developer Mode
 - Mosquitto broker app and MQTT integration
@@ -103,6 +104,9 @@ A Bambu account is optional, also with a printer in LAN-only mode:
 1. Use the button, or Settings → Apps → App store → ⋮ → Repositories → add `https://github.com/Manfi21/BamFlow`.
 2. Install **BamFlow**. The image is built on the host, this takes some minutes.
 3. Start it and open it from the sidebar.
+
+Home Assistant on ARM: also install the [slicer service](bamflow/DOCS.md#slicer-service) on the x86-64 computer and enter its address and
+key in the configuration of the app.
 
 ## Dashboard card
 

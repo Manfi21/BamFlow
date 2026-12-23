@@ -1,9 +1,10 @@
 name: BamFlow
-version: "0.3.16"
+version: "0.3.17"
 slug: bamflow
 description: Headless slicing and print queue for Bambu Lab printers (unofficial, works with ha-bambulab)
 arch:
   - amd64
+  - aarch64  # slices through the slicer service on an x86-64 computer
 startup: application
 ingress: true
 ingress_port: 8099
@@ -30,6 +31,8 @@ options:
   notify_error: true
   notify_pause: true
   notify_start: false
+  slicer_url: ""
+  slicer_key: ""
   keep_jobs: 10
   keep_models: 20
 schema:
@@ -41,5 +44,7 @@ schema:
   notify_error: bool
   notify_pause: bool
   notify_start: bool
+  slicer_url: str?
+  slicer_key: password?
   keep_jobs: int(1,100)
   keep_models: int(1,200)

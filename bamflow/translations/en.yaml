@@ -23,6 +23,12 @@ configuration:
   notify_start:
     name: "Notification: print started and slicing"
     description: Print started, slicing finished or failed.
+  slicer_url:
+    name: Slicer address
+    description: "Required if Home Assistant runs on ARM, otherwise optional for slicing on another computer: address of the slicer service, e.g. http://192.168.1.20:8098. Empty: BamFlow slices itself (x86-64 computers only)."
+  slicer_key:
+    name: Slicer key
+    description: Key the slicer service was started with (SLICER_KEY).
   keep_jobs:
     name: Kept slice jobs
     description: Older finished jobs with their sliced file and slicer log are deleted. The pipeline is not affected.

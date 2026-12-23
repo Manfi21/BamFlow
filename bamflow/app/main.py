@@ -19,15 +19,16 @@ from .mqtt import Entities
 from .notify import Notifier
 from .pipeline import Pipeline
 from .profiles import CLOUD_TYPES, Profiles
+from .remote import VERSION, RemoteError, RemoteSlicer
 
 DATA = Path(os.environ.get("BAMBU_DATA", "/data"))
 PROFILES_DIR = Path(os.environ.get("BAMBU_PROFILES", "/opt/bambustudio/resources/profiles"))
 WEB = Path(__file__).parent / "web"
 THREE = Path(os.environ.get("THREE_DIR", "/opt/three"))  # three.js for the 3D preview
-VERSION = re.search(r'^version: "(.+)"', (Path(__file__).parent.parent / "config.yaml").read_text(), re.M)[1]
 LOG_FILE = DATA / "bamflow.log"
 INGRESS_IP = "172.30.32.2"
 MAX_COPIES = 500
+NO_SLICER = "no slicer on this computer: enter a slicer service in the configuration of the app"
 CLOUD = "cloud:"  # preset reference prefix for synced presets; system presets are referenced by name
 BED_TYPES = ["Cool Plate", "Engineering Plate", "High Temp Plate", "Textured PEI Plate", "Supertack Plate"]
 log = logging.getLogger(__name__)
@@ -43,6 +44,8 @@ class App:
         self.keep_jobs, self.keep_models = options.get("keep_jobs", 10), options.get("keep_models", 20)
         _prune(DATA / "jobs", self.keep_jobs)
         self.profiles = Profiles(PROFILES_DIR)
+        url = (options.get("slicer_url") or "").strip()
+        self.remote = RemoteSlicer(url, options.get("slicer_key") or "") if url else None
         self.cloud = BambuCloud(DATA / "cloud.json", ha.cloud_account)
         self.settings = _read_json(DATA / "settings.json")
         self.jobs: dict[str, dict] = self.load_jobs()
@@ -167,6 +170,26 @@ class App:
                 task.add_done_callback(self.tasks.discard)
         return report
 
+    async def run_slicer(self, job: dict, src: Path, out: Path, plate: int, settings: list[Path], filaments: list[Path | None],
+                         bed_type: str | None, arrange: bool, clones: int = 1) -> Path:
+        args = (src, out, plate, settings, filaments, bed_type, arrange, clones)
+        if self.remote:
+            return await self.remote.slice(*args, self.slicing_progress(job))
+        if not Path(slicer.BAMBU_STUDIO).exists():
+            raise RemoteError(NO_SLICER)
+        return await slicer.run(slicer.build_command(*args), out, self.slicing_progress(job))
+
+    async def check_slicer(self) -> None:
+        """Shows a wrong configuration in the log at the start, not only with the first job."""
+        try:
+            if self.remote:
+                await self.remote.check()
+                log.info("slicer service %s connected", self.remote.url)
+            elif not Path(slicer.BAMBU_STUDIO).exists():
+                raise RemoteError(NO_SLICER)
+        except RemoteError as err:
+            log.warning("%s", err)
+
     async def worker(self) -> None:
         while True:
             job = await self.queue.get()
@@ -244,9 +267,8 @@ class App:
                 copies_src = out / "copies.3mf"
                 expected = slicer.multiply_3mf(src, copies_src, job["plate"], copies)
             # Copies may need several plates (0 = all).
-            cmd = slicer.build_command(copies_src, out, 0, settings, filaments, bed_type, True, copies if stl else 1)
             try:
-                output = await slicer.run(cmd, out, self.slicing_progress(job))
+                output = await self.run_slicer(job, copies_src, out, 0, settings, filaments, bed_type, True, copies if stl else 1)
                 plates = slicer.slice_reports(output)
             except slicer.SliceError as err:
                 log.warning("%s: copies not arranged: %s", job["file"], err)
@@ -255,8 +277,7 @@ class App:
                 plates = []
                 await self.update(job, "slicing", 5, "copies cannot be arranged, one print per copy")
         if not plates:
-            cmd = slicer.build_command(src, out, job["plate"], settings, filaments, bed_type, stl)
-            output = await slicer.run(cmd, out, self.slicing_progress(job))
+            output = await self.run_slicer(job, src, out, job["plate"], settings, filaments, bed_type, stl)
             plates = [slicer.slice_report(output, job["plate"])] * copies
         images = await asyncio.to_thread(self.missing_images, job, output)
         slicer.complete_output(output, self.profiles.machine_model(machine_sys).get("model_id", ""), images)
@@ -853,7 +874,8 @@ async def download(request):
 
 async def start_background(webapp: web.Application) -> None:
     app: App = webapp[APP]
-    tasks = [asyncio.create_task(app.worker()), asyncio.create_task(app.pipeline.run())]
+    tasks = [asyncio.create_task(app.worker()), asyncio.create_task(app.pipeline.run()),
+             asyncio.create_task(app.check_slicer())]
     if app.install_card:
         tasks.append(asyncio.create_task(card.run()))
     if app.notifier.phones:

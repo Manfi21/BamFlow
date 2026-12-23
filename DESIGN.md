@@ -17,6 +17,7 @@
 | Presets | system presets flattened to full configs; user presets as `from: User` with `inherits` = system parent (the CLI checks compatibility through it) |
 | 3MF presets | the CLI resolves project presets in `resources/profiles/BBL/<type>_full/`, generated at image build |
 | Slicing | `bambu-studio --slice <plate> --export-3mf`, one job at a time |
+| Slicing on another computer | HTTP with a shared key: `GET /info` (version, must be equal), `POST /slice` (multipart: job, model, flattened presets); the answer streams JSON lines with progress, then slicer log and sliced file. A closed connection stops the slicer |
 | Transfer | ha-bambulab media cache + `ensure_cache_file`; fallback implicit FTPS |
 | Print | `bambu_lab.print_project_file` via Supervisor API |
 
@@ -27,12 +28,13 @@
 | `repository.yaml` | app repository metadata |
 | `bamflow/config.yaml` | app manifest (ingress, HA API, MQTT, `/homeassistant` rw, `/media` rw) |
 | `bamflow/icon.png`, `bamflow/logo.png` | app store pictures; icon source: `docs/images/icon.svg` |
-| `bamflow/Dockerfile` | Ubuntu 24.04, BambuStudio AppImage (SHA-256 checked), Python venv |
+| `bamflow/Dockerfile` | Ubuntu 24.04, BambuStudio AppImage (SHA-256 checked; on arm64 only its presets), Python venv; image of app and slicer service |
 | `bamflow/app/main.py` | aiohttp web UI/API, job queue, select defaults |
 | `bamflow/app/render.py` | plate picture for sliced files without one |
 | `bamflow/app/profiles.py` | system preset index, flattening (inherits → include → own keys), `*_full` generation |
 | `bamflow/app/tweaks.py` | process setting changes per job |
 | `bamflow/app/slicer.py` | CLI call, 3MF info, slice report, `printer_model_id` patch |
+| `bamflow/app/remote.py` | slicing on another computer: client and service (`python -m app.remote`) |
 | `bamflow/app/cloud.py` | Bambu login, synced presets, MakerWorld download |
 | `bamflow/app/ha.py` | ha-bambulab printers/AMS, cache upload, FTPS fallback, print start |
 | `bamflow/app/pipeline.py` | persistent print queue per printer, release, status tracking |

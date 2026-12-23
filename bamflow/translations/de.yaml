@@ -23,6 +23,12 @@ configuration:
   notify_start:
     name: "Benachrichtigung: Druckstart und Slicen"
     description: Druck gestartet, Slicen fertig oder fehlgeschlagen.
+  slicer_url:
+    name: Slicer-Adresse
+    description: "Nötig, wenn Home Assistant auf ARM läuft, sonst optional zum Slicen auf einem anderen Rechner: Adresse des Slicer-Dienstes, z. B. http://192.168.1.20:8098. Leer: BamFlow slict selbst (nur auf x86-Rechnern möglich)."
+  slicer_key:
+    name: Slicer-Schlüssel
+    description: Schlüssel, mit dem der Slicer-Dienst gestartet wurde (SLICER_KEY).
   keep_jobs:
     name: Aufbewahrte Slice-Aufträge
     description: Ältere fertige Aufträge werden mit geslicter Datei und Slicer-Protokoll gelöscht. Die Pipeline ist nicht betroffen.

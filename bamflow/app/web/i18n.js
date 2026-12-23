@@ -96,6 +96,11 @@ const EN = {  // readable names of slicer values
 };
 const DE_SERVER = [
   [/^One of the plate is empty or has no object fully inside it.*$/, "Das Modell passt nicht vollständig auf die Druckplatte oder ist zu hoch."],
+  [/^slicer service (\S+) not reachable: .*$/s, "Der Slicer-Dienst $1 ist nicht erreichbar. Läuft der Server, und stimmt die Adresse in der Konfiguration?"],
+  [/^the slicer service does not accept the slicer key$/, "Der Slicer-Dienst lehnt den Schlüssel ab. Bitte in der Konfiguration prüfen."],
+  [/^the slicer service has version (\S+), the app (\S+): update the app$/, "Der Slicer-Dienst hat Version $1, die App $2. Bitte die App in Home Assistant aktualisieren."],
+  [/^the slicer service has version (\S+), the app (\S+): update the slicer service$/, "Der Slicer-Dienst hat Version $1, die App $2. Bitte den Slicer-Dienst auf dem Server aktualisieren."],
+  [/^no slicer on this computer: .*$/, "Dieser Rechner kann nicht slicen. Bitte in der Konfiguration einen Slicer-Dienst eintragen."],
   [/^Layer height cannot exceed nozzle diameter$/, "Die Schichthöhe ist größer als der Düsendurchmesser."],
   [/^Plate \d+: (.+) does not support filament (.+)$/, "Die Druckplatte „$1“ ist für Filament $2 nicht geeignet. Unter „Weitere Einstellungen“ eine andere wählen."],
   [/^It seems object (.+) has floating cantilever\..*$/, "$1 hat freischwebende Ausleger. Stützen einschalten oder das Modell anders ausrichten."],

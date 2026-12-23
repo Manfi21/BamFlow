@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.17
+
+- Home Assistant on ARM (64 bit): BamFlow runs in Home Assistant, slicing runs in the slicer service on an x86-64 computer in the network
+- Options **Slicer address** and **Slicer key**; also usable on x86-64 to slice on a faster computer
+
 ## 0.3.16
 
 - Fixed: camera snapshot in notifications, the camera switch was read instead of the camera

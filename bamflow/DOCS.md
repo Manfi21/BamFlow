@@ -13,6 +13,7 @@ Headless BambuStudio slicing inside Home Assistant. Prints are sent through the 
 - [Notifications](#notifications)
 - [Presets](#presets)
 - [Account data](#account-data)
+- [Slicer service](#slicer-service)
 - [Transfer and print start](#transfer-and-print-start)
 - [Dashboard card](#dashboard-card)
 - [Entities](#entities)
@@ -22,7 +23,7 @@ Headless BambuStudio slicing inside Home Assistant. Prints are sent through the 
 
 | Item | Requirement |
 |---|---|
-| Home Assistant host | amd64 (BambuStudio has no Linux build for arm64) |
+| Home Assistant host | amd64, or arm64 together with a [slicer service](#slicer-service): BambuStudio has no Linux build for arm64 |
 | ha-bambulab | v3.x, printer configured with IP address and access code |
 | Printer | LAN-only mode with Developer Mode (current firmware blocks unsigned commands otherwise) |
 | MQTT | Mosquitto broker app and the MQTT integration (for the entities) |
@@ -64,6 +65,7 @@ The page follows the browser language (German or English) and its light or dark 
 | `notify_phones` | empty | notify actions of the phones, see [Notifications](#notifications) |
 | `notify_finished`, `notify_error`, `notify_pause` | on | see [Notifications](#notifications) |
 | `notify_start` | off | see [Notifications](#notifications) |
+| `slicer_url`, `slicer_key` | empty | slice on another computer, see [Slicer service](#slicer-service) |
 | `keep_jobs` | 10 | finished slice jobs kept with sliced file and slicer log |
 | `keep_models` | 20 | uploaded and downloaded models kept |
 
@@ -139,6 +141,61 @@ BamFlow sends notifications to phones with the Home Assistant companion app. No 
 | MakerWorld favorites | **Search MakerWorld** → **My favorites** |
 
 The app only reads this data; the remaining weight is not reduced by prints of this app.
+
+## Slicer service
+
+Slices on an x86-64 computer in the network. Required if Home Assistant runs on ARM (64 bit), optional on amd64.
+
+```
+Home Assistant (ARM) + BamFlow  --model, presets-->  x86-64 computer: slicer service
+                                <--sliced file-----
+```
+
+Requirements for the computer: x86-64, Docker, a fixed IP address, about 5 GB of free disk space for the build.
+
+### Install
+
+On the x86-64 computer. `V` is the version shown on the app page of BamFlow in Home Assistant.
+
+```bash
+# once: create the key and show it
+echo "SLICER_KEY=$(openssl rand -hex 16)" > ~/bamflow-slicer.env && chmod 600 ~/bamflow-slicer.env
+cat ~/bamflow-slicer.env
+
+# build the image from GitHub (some minutes) and start it
+V=0.3.17
+docker build -t bamflow-slicer "https://github.com/Manfi21/BamFlow.git#v$V:bamflow"
+docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
+  bamflow-slicer /venv/bin/python -m app.remote
+docker logs bamflow-slicer  # "BamFlow slicer service 0.3.17 started"
+```
+
+In Home Assistant: BamFlow → Configuration, then restart the app:
+
+| Option | Value |
+|---|---|
+| Slicer address | `http://<IP address of the computer>:8098` |
+| Slicer key | the value behind `SLICER_KEY=` |
+
+The app log shows `slicer service ... connected`, or the reason why not.
+
+### Update
+
+App and service must have the same version, otherwise BamFlow refuses to slice and names the side to update. After an update of
+the app, on the x86-64 computer:
+
+```bash
+V=0.3.17  # new version of the app
+docker build -t bamflow-slicer "https://github.com/Manfi21/BamFlow.git#v$V:bamflow" && docker rm -f bamflow-slicer
+docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
+  bamflow-slicer /venv/bin/python -m app.remote
+```
+
+### Behavior
+
+- Computer off or not reachable: the slice job fails with a message. Pipeline, notifications and the start of sliced prints go on.
+- One job at a time; models are deleted from the service after the job.
+- The connection is not encrypted: use it only in the home network, do not forward the port to the internet.
 
 ## Transfer and print start
 

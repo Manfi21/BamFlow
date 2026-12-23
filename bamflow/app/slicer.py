@@ -123,9 +123,10 @@ async def run(cmd: list[str], out_dir: Path, on_progress: Callable[[int, str], N
         try:
             await asyncio.wait_for(proc.wait(), SLICE_TIMEOUT_S)
         except TimeoutError:
-            proc.kill()
             raise SliceError(f"slicer timeout after {SLICE_TIMEOUT_S} s")
         finally:
+            if proc.returncode is None:  # timeout or canceled
+                proc.kill()
             progress.cancel()
             fifo.unlink()
     result_file = out_dir / "result.json"
