@@ -1,0 +1,54 @@
+# Changelog
+
+## 0.3.7
+
+- App starts again on machines with a basic CPU type (KVM/Proxmox default)
+
+## 0.3.6
+
+- Every sliced plate has a picture, also of STL files
+
+## 0.3.5
+
+- Picture, weight and filament use of prints appear in ha-bambulab
+
+## 0.3.4
+
+- Print start is refused with a message when the printer blocks control (LAN-only and developer mode off)
+- Slice jobs stay in the list after a restart
+- Delete slice jobs, clear the pipeline, remove a print that is shown as printing but did not start
+
+## 0.3.3
+
+- Configuration page: number of kept slice jobs and models
+- Progress for slicing (with current step), model upload, MakerWorld download and transfer to the printer
+- MakerWorld print profiles: author, number of prints and rating, most printed first
+
+## 0.3.2
+
+- Adjustments per print: supports, walls, infill, layer height, top and bottom layers, brim, raft, seam, ironing, vase mode,
+  fuzzy skin, print sequence
+- Slicing errors with the reason from the slicer log and slicer warnings (e.g. missing supports), shown on every tab
+
+## 0.3.1
+
+- Account tab reports an expired Bambu login and offers a new login
+
+## 0.3.0
+
+- Bambu login of the ha-bambulab integration is used automatically, own login optional
+- Login by e-mail code without password (accounts made with Google, Apple or Facebook)
+- Printer status and AMS trays on the Print tab, also without a model
+- G-code preview in 3D with layer slider, colored by filament or line type
+
+## 0.2.0
+
+- Log tab: app log (kept across restarts, 2 MB) and BambuStudio log per job, filter and download
+- App version from `config.yaml`, changelog shown by Home Assistant on updates
+- Updates reuse the BambuStudio image layer
+- Upload result of ha-bambulab is evaluated by its status field
+- Leftover job files of earlier runs are removed at startup
+
+## 0.1.0
+
+- First version

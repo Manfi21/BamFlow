@@ -1,9 +1,10 @@
-// 3D preview of an STL file or a 3MF plate.
+// 3D preview of an STL file, a 3MF plate or G-code.
 import * as THREE from "three";
 import { OrbitControls } from "../three/OrbitControls.js";
 import { STLLoader } from "../three/STLLoader.js";
+import { parseStream } from "./gcode.js";
 
-let view = null;
+const views = new Map();  // container -> view
 
 function createView(container) {
   const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
@@ -62,12 +63,18 @@ export async function load(url, isStl) {
   return group;
 }
 
+export function clear(container) {
+  const view = views.get(container);
+  if (!view?.content) return;
+  view.scene.remove(view.content);
+  view.content.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
+  view.content = null;
+}
+
 export function show(container, content) {
-  view ||= createView(container);
-  if (view.content) {
-    view.scene.remove(view.content);
-    view.content.traverse(o => { o.geometry?.dispose(); o.material?.dispose(); });
-  }
+  if (!views.has(container)) views.set(container, createView(container));
+  const view = views.get(container);
+  clear(container);
   container.replaceChildren(view.renderer.domElement);
   content.updateMatrixWorld(true);  // the box needs the fixed part matrices
   const box = new THREE.Box3().setFromObject(content), size = box.getSize(new THREE.Vector3()), center = box.getCenter(new THREE.Vector3());
@@ -90,4 +97,84 @@ export function show(container, content) {
   view.controls.update();
   view.render();
   return size.toArray().map(v => Math.round(v * 10) / 10);
+}
+
+// --- G-code ---
+
+const FEATURES = { "Outer wall": "#ff7d38", "Inner wall": "#ffe64d", "Overhang wall": "#1f1fff", "Sparse infill": "#b03029",
+  "Internal solid infill": "#9654cc", "Top surface": "#f04040", "Bottom surface": "#665cc7", "Bridge": "#4d80ba",
+  "Gap infill": "#ffffff", "Support": "#00d000", "Support interface": "#008000", "Prime tower": "#b3e3ab", "Brim": "#00876e",
+  "Skirt": "#00876e", "Ironing": "#ff8c69" };
+const BOX_LIMIT = 800000;  // more segments are drawn as thin lines
+// Template of one line: x along the line, y across, z down; seen from below it stays open.
+const BOX = [[[0, -.5, 0], [1, -.5, 0], [1, .5, 0], [0, .5, 0], [0, 0, 1]], [[0, -.5, -1], [1, -.5, -1], [1, -.5, 0], [0, -.5, 0], [0, -1, 0]],
+  [[0, .5, -1], [1, .5, -1], [1, .5, 0], [0, .5, 0], [0, 1, 0]]];
+const VERTEX = `
+  attribute vec3 start; attribute vec3 end; attribute vec3 tint;
+  uniform float width; uniform float height;
+  varying vec3 shade;
+  void main() {
+    vec3 along = normalize(end - start), across = vec3(-along.y, along.x, 0.);
+    vec3 p = mix(start, end, position.x) + along * (position.x - .5) * width * .5 + across * position.y * width;
+    p.z += position.z * height;
+    vec3 n = across * normal.y + vec3(0., 0., normal.z);
+    shade = tint * (.45 + .55 * max(dot(n, normalize(vec3(-.4, -.8, 1.))), 0.));
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.);
+  }`;
+const FRAGMENT = `varying vec3 shade; void main() { gl_FragColor = vec4(shade, 1.); #include <colorspace_fragment>
+  }`.replace("; #include", ";\n#include");
+
+export async function loadGcode(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
+  const deflate = r.headers.get("X-Deflate") === "1";
+  const g = await parseStream(deflate ? r.body.pipeThrough(new DecompressionStream("deflate-raw")) : r.body);
+  if (!g.count) throw new Error("no extrusion found");
+  return g;
+}
+
+/** Show parsed G-code; returns functions for the layer slider and the coloring. */
+export function showGcode(container, g, filamentColors) {
+  const boxes = g.count <= BOX_LIMIT, geometry = new THREE.InstancedBufferGeometry();
+  const position = [], normal = [];
+  if (boxes) {
+    for (const [a, b, c, d, n] of BOX) for (const p of [a, b, c, a, c, d]) { position.push(...p); normal.push(...n); }
+  } else { position.push(0, 0, 0, 1, 0, 0); normal.push(0, 0, 1, 0, 0, 1); }
+  geometry.setAttribute("position", new THREE.Float32BufferAttribute(position, 3));
+  geometry.setAttribute("normal", new THREE.Float32BufferAttribute(normal, 3));
+  const points = g.points.subarray(0, g.count * 6), buffer = new THREE.InstancedInterleavedBuffer(points, 6);
+  geometry.setAttribute("start", new THREE.InterleavedBufferAttribute(buffer, 3, 0));
+  geometry.setAttribute("end", new THREE.InterleavedBufferAttribute(buffer, 3, 3));
+  const tint = new THREE.InstancedBufferAttribute(new Uint8Array(g.count * 3), 3, true);
+  geometry.setAttribute("tint", tint);
+  const min = [Infinity, Infinity, 0], max = [-Infinity, -Infinity, 0];
+  for (let i = 0; i < points.length; i++) {
+    const axis = i % 3;
+    if (points[i] < min[axis]) min[axis] = points[i];
+    if (points[i] > max[axis]) max[axis] = points[i];
+  }
+  geometry.boundingBox = new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max));
+  const shader = new THREE.ShaderMaterial({ vertexShader: VERTEX, fragmentShader: FRAGMENT, side: THREE.DoubleSide,
+    uniforms: { width: { value: g.width }, height: { value: g.height } } });
+  const object = new (boxes ? THREE.Mesh : THREE.LineSegments)(geometry, shader);
+  object.frustumCulled = false;
+  const group = new THREE.Group();
+  group.add(object);
+
+  const rgb = c => new THREE.Color(/^#[0-9a-f]{6}/i.test(c || "") ? c.slice(0, 7) : "#9e9e9e").toArray().map(v => Math.round(v * 255));
+  const color = byFilament => {
+    const palette = byFilament ? Array.from({ length: 32 }, (_, i) => rgb(filamentColors[i])) : g.features.map(f => rgb(FEATURES[f]));
+    const key = byFilament ? g.tools : g.types;
+    for (let i = 0; i < g.count; i++) tint.array.set(palette[key[i]], i * 3);
+    tint.needsUpdate = true;
+  };
+  color(true);
+  geometry.instanceCount = g.count;
+  show(container, group);
+  const { render } = views.get(container);
+  return {
+    setLayer(n) { geometry.instanceCount = g.layers[n - 1].end; render(); },
+    setColor(byFilament) { color(byFilament); render(); },
+    legend: g.features.map(name => ({ name, color: FEATURES[name] || "#9e9e9e" })),
+  };
 }

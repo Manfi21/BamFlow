@@ -1,10 +1,46 @@
 // English texts are the keys; German is used for German browsers.
 const DE = {
-  "Print": "Drucken", "Pipeline": "Pipeline", "Filament": "Filament", "Account": "Konto", "Model": "Modell",
+  "Print": "Drucken", "Pipeline": "Pipeline", "Filament": "Filament", "Account": "Konto", "G-code preview": "G-Code-Vorschau", "G-code in 3D": "G-Code in 3D",
+  "Loading G-code…": "G-Code wird geladen…", "Color by": "Farbe nach", "Line type": "Linientyp",
+  "G-code too large, upper layers are missing.": "G-Code zu groß, die oberen Schichten fehlen.",
+  "Outer wall": "Außenwand", "Inner wall": "Innenwand", "Overhang wall": "Überhang", "Sparse infill": "Füllung",
+  "Internal solid infill": "Massive Füllung", "Top surface": "Oberseite", "Bottom surface": "Unterseite", "Bridge": "Brücke",
+  "Gap infill": "Lückenfüllung", "Support": "Stütze", "Support interface": "Stützen-Kontaktschicht", "Prime tower": "Reinigungsturm",
+  "Brim": "Brim", "Skirt": "Skirt", "Ironing": "Glätten", "Floating vertical shell": "Schwebende Wand", "Log": "Protokoll", "Source": "Quelle", "Show": "Anzeigen",
+  "All messages": "Alle Meldungen", "Warnings and errors": "Warnungen und Fehler", "No messages.": "Keine Meldungen.",
+  "Slicer log": "Slicer-Protokoll", "WARNING": "Warnung", "ERROR": "Fehler", "CRITICAL": "Fehler", "Model": "Modell",
   "Choose or drop an STL / 3MF file": "STL- / 3MF-Datei wählen oder hierher ziehen",
   "Search MakerWorld": "MakerWorld durchsuchen", "MakerWorld URL": "MakerWorld-Link", "Load": "Laden",
   "Open the MakerWorld website": "MakerWorld-Webseite öffnen", "Plate and printer": "Platte und Drucker", "Plate": "Platte",
   "Printer": "Drucker", "Copies (arranged automatically)": "Kopien (automatisch angeordnet)", "Read AMS again": "AMS neu einlesen",
+  "By the model author": "Vom Modell-Ersteller", "By {name}": "Von {name}", "Most printed": "Am meisten gedruckt",
+  "{n} prints": "{n} Drucke", "upload failed": "Hochladen fehlgeschlagen",
+  "Loading files finished": "Dateien geladen", "Slicing mesh": "Modell wird zerlegt", "Generating walls": "Wände", "Generating infill regions": "Füllbereiche", "Generating infill toolpath": "Füllung",
+  "Checking support necessity": "Stützen werden geprüft", "Generating support": "Stützen", "Detect overhangs for auto-lift": "Überhänge", "Optimizing toolpath": "Wege werden optimiert",
+  "Generating G-code": "G-Code", "Slicing finished": "Slicen fertig", "Generate thumbnails": "Vorschaubilder", "Exporting 3mf": "3MF wird gespeichert",
+  "Delete": "Löschen", "Delete all finished": "Alle fertigen löschen", "Clear pipeline": "Pipeline leeren",
+  "Remove all prints from the pipeline? The printer is not stopped.": "Alle Drucke aus der Pipeline entfernen? Der Drucker wird nicht angehalten.",
+  "Remove this print from the pipeline? The printer is not stopped.": "Diesen Druck aus der Pipeline entfernen? Der Drucker wird nicht angehalten.",
+  "Delete all finished slice jobs with their files?": "Alle fertigen Slice-Aufträge mit ihren Dateien löschen?",
+  "Job failed": "Auftrag fehlgeschlagen", "Warning": "Hinweis", "Adjustments": "Anpassungen", "Reset": "Zurücksetzen", "Preset: {value}": "Vorgabe: {value}", "Off": "Aus", "On": "An",
+  "Only for this print. Empty fields keep the value of the preset or the 3MF.":
+    "Nur für diesen Druck. Leere Felder behalten den Wert aus Profil oder 3MF.",
+  "Quality, adhesion, special modes": "Qualität, Haftung, Spezialmodi",
+  "Supports": "Stützen", "Support type": "Stützenart", "Overhang angle for supports (°)": "Überhangwinkel für Stützen (°)",
+  "Supports only from the build plate": "Stützen nur ab Druckplatte", "Wall lines": "Wandlinien", "Infill (%)": "Füllung (%)",
+  "Infill pattern": "Füllmuster", "Layer height (mm)": "Schichthöhe (mm)", "Top layers": "Obere Schichten",
+  "Bottom layers": "Untere Schichten", "Brim width (mm)": "Brim-Breite (mm)", "Raft layers": "Raft-Schichten", "Seam": "Naht",
+  "Fuzzy skin": "Raue Oberfläche", "Vase mode": "Vasenmodus", "Print sequence": "Druckreihenfolge",
+  "tree(auto)": "Baum", "normal(auto)": "Normal", "grid": "Gitter", "gyroid": "Gyroid", "cubic": "Kubisch",
+  "adaptivecubic": "Adaptiv kubisch", "crosshatch": "Kreuzschraffur", "honeycomb": "Waben", "3dhoneycomb": "3D-Waben",
+  "triangles": "Dreiecke", "tri-hexagon": "Dreieck-Sechseck", "lightning": "Blitz (wenig Material)", "line": "Linien",
+  "concentric": "Konzentrisch", "zig-zag": "Geradlinig", "alignedrectilinear": "Geradlinig ausgerichtet",
+  "auto_brim": "Automatisch", "no_brim": "Aus", "outer_only": "Außen", "aligned": "Ausgerichtet", "back": "Hinten",
+  "nearest": "Nächster Punkt", "random": "Zufällig", "no ironing": "Aus", "top": "Alle Oberseiten",
+  "topmost": "Nur oberste Fläche", "solid": "Alle massiven Flächen", "none": "Aus", "external": "Außenkontur",
+  "all": "Außenkontur und Löcher", "allwalls": "Alle Wände", "by layer": "Schicht für Schicht", "by object": "Objekt für Objekt",
+  "Vase mode prints one wall without infill, top layers and supports.":
+    "Der Vasenmodus druckt eine Wand ohne Füllung, obere Schichten und Stützen.",
   "More settings": "Weitere Einstellungen", "Machine preset": "Druckerprofil", "Process preset": "Prozessprofil",
   "Bed type": "Druckplatte", "Print options": "Druckoptionen", "Bed leveling": "Druckbett nivellieren",
   "Flow calibration": "Flusskalibrierung", "Vibration calibration": "Vibrationskalibrierung",
@@ -14,6 +50,11 @@ const DE = {
   "Bambu account": "Bambu-Konto", "E-mail": "E-Mail", "Password": "Passwort", "Region": "Region", "Log in": "Anmelden",
   "Confirm": "Bestätigen", "Log out": "Abmelden", "Search": "Suchen", "My favorites": "Meine Favoriten", "Close": "Schließen",
   "More results": "Mehr Ergebnisse", "Logged in as {email}": "Angemeldet als {email}",
+  "Logged in as {email} through the Bambu Lab integration": "Angemeldet als {email} über die Bambu-Lab-Integration",
+  "The Bambu login has expired. Please log in again.": "Die Bambu-Anmeldung ist abgelaufen. Bitte neu anmelden.",
+  "Log in with a Bambu account": "Mit einem Bambu-Konto anmelden",
+  "Accounts made with Google, Apple or Facebook: leave the password empty, Bambu sends a code by e-mail.":
+    "Konten über Google, Apple oder Facebook: Passwort leer lassen, Bambu schickt einen Code per E-Mail.",
   "Not logged in. Needed for synced presets, MakerWorld downloads and the filament library.":
     "Nicht angemeldet. Nötig für eigene Profile, MakerWorld-Downloads und die Filamentbibliothek.",
   "Authenticator code": "Code aus der Authenticator-App", "Code from e-mail": "Code aus der E-Mail", "Default": "Standard",
@@ -42,13 +83,36 @@ const DE = {
   "queued": "eingereiht", "sliced": "gesliced", "done": "fertig", "error": "Fehler",
 };
 // Messages of the server.
+const EN = {  // readable names of slicer values
+  "tree(auto)": "Tree", "normal(auto)": "Normal", "grid": "Grid", "gyroid": "Gyroid", "cubic": "Cubic", "adaptivecubic": "Adaptive cubic",
+  "crosshatch": "Cross hatch", "honeycomb": "Honeycomb", "3dhoneycomb": "3D honeycomb", "triangles": "Triangles",
+  "tri-hexagon": "Tri-hexagon", "lightning": "Lightning (little material)", "line": "Line", "concentric": "Concentric",
+  "zig-zag": "Rectilinear", "alignedrectilinear": "Aligned rectilinear", "auto_brim": "Automatic", "no_brim": "Off",
+  "outer_only": "Outside", "aligned": "Aligned", "back": "Back", "nearest": "Nearest", "random": "Random", "no ironing": "Off",
+  "top": "All top surfaces", "topmost": "Topmost surface", "solid": "All solid surfaces", "none": "Off", "external": "Contour",
+  "all": "Contour and holes", "allwalls": "All walls", "by layer": "By layer", "by object": "By object",
+};
 const DE_SERVER = [
+  [/^One of the plate is empty or has no object fully inside it.*$/, "Das Modell passt nicht vollständig auf die Druckplatte oder ist zu hoch."],
+  [/^Layer height cannot exceed nozzle diameter$/, "Die Schichthöhe ist größer als der Düsendurchmesser."],
+  [/^Plate \d+: (.+) does not support filament (.+)$/, "Die Druckplatte „$1“ ist für Filament $2 nicht geeignet. Unter „Weitere Einstellungen“ eine andere wählen."],
+  [/^It seems object (.+) has floating cantilever\..*$/, "$1 hat freischwebende Ausleger. Stützen einschalten oder das Modell anders ausrichten."],
+  [/^It seems object (.+) has floating regions\..*$/, "$1 hat freischwebende Bereiche. Stützen einschalten oder das Modell anders ausrichten."],
+  [/^It seems object (.+) has large overhangs\..*$/, "$1 hat große Überhänge. Stützen einschalten oder das Modell anders ausrichten."],
+  [/^Object can't be printed for empty layer between (.+) and (.+?)\.?$/, "Das Modell schwebt: Zwischen $1 und $2 mm Höhe ist nichts. Stützen helfen hier eventuell nicht, bitte das Modell prüfen."],
+  [/^The input model file to the slicer can not be parsed\.$/, "Die Modelldatei ist leer oder beschädigt."],
+  [/^invalid value for (\w+): (.*)$/, (_, key, v) => `Ungültiger Wert für ${t(TWEAKS[key] || key)}: ${v}`],
+  [/^(.+\.(?:stl|3mf)): (.*)$/s, (_, file, m) => `${file}: ${tr(m)}`],
   [/^preparing presets$/, "Profile werden vorbereitet"], [/^slicing( .*)?$/, "wird gesliced$1"],
   [/^copies cannot be arranged, one print per copy$/, "Kopien passen nicht zusammen auf eine Platte, je Kopie ein Druck"],
   [/^(\d+) plate\(s\) added to the pipeline of (.*?)(?:, (first print starting|not started: .*))?$/,
     (_, n, p, rest) => `${n} Platte(n) in der Pipeline von ${p}` + (rest ? `, ${tr(rest)}` : "")],
   [/^first print starting$/, "erster Druck startet"], [/^not started: (.*)$/, (_, m) => `nicht gestartet: ${tr(m)}`],
   [/^other prints are waiting$/, "andere Drucke warten"],
+  [/^(.*) blocks print starts: .*$/, "$1 blockiert den Druckstart: LAN-Only und Developer Mode am Drucker einschalten"],
+  [/^the file is being sent to the printer, try again afterwards$/, "Die Datei wird gerade übertragen, bitte danach erneut versuchen"],
+  [/^app restarted during the job$/, "Die App wurde während des Auftrags neu gestartet"], [/^job is still running$/, "Der Auftrag läuft noch"],
+  [/^pipeline has changed, try again$/, "Die Pipeline hat sich geändert, bitte erneut versuchen"],
   [/^(.*) is not ready \(status: (.*)\)$/, (_, p, s) => `${p} ist nicht bereit (Status: ${t(s)})`],
   [/^a print of the pipeline is still running$/, "ein Druck der Pipeline läuft noch"], [/^pipeline is empty$/, "die Pipeline ist leer"],
   [/^print stopped \(status: (.*)\)$/, (_, s) => `Druck gestoppt (Status: ${t(s)})`],
@@ -73,7 +137,7 @@ const DE_SERVER = [
 const LANG = navigator.language.toLowerCase().startsWith("de") ? "de" : "en";
 
 function t(text, values = {}) {
-  return ((LANG === "de" && DE[text]) || text).replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m);
+  return ((LANG === "de" && DE[text]) || EN[text] || text).replace(/\{(\w+)\}/g, (m, k) => values[k] ?? m);
 }
 function tr(message) {
   if (LANG !== "de") return message;

@@ -5,7 +5,9 @@ import html
 import json
 import os
 import re
+import struct
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 BAMBU_STUDIO = os.environ.get("BAMBU_STUDIO", "/opt/bambustudio/AppRun")
@@ -50,6 +52,11 @@ def project_info(path: Path) -> dict:
     }
 
 
+def project_settings(path: Path) -> dict:
+    with zipfile.ZipFile(path) as z:
+        return json.loads(z.read("Metadata/project_settings.config"))
+
+
 def plate_image(path: Path, plate: int) -> bytes | None:
     """PNG of the plate, else the picture of the whole project (MakerWorld files often have only that)."""
     if path.suffix.lower() != ".3mf":
@@ -80,24 +87,70 @@ def build_command(input_path: Path, out_dir: Path, plate: int, settings: list[Pa
     return cmd + ["--export-3mf", "result.gcode.3mf", str(input_path)]
 
 
-async def run(cmd: list[str], out_dir: Path) -> Path:
+def log_messages(text: str, kind: str = "found (?:NON_CRITICAL )?slicing warnings") -> list[str]:
+    """Messages of the slicer log without duplicates."""
+    return list(dict.fromkeys(m.strip() for m in re.findall(rf"(?:{kind}): (.+)", text)))
+
+
+async def _read_progress(fifo: int, on_progress: Callable[[int, str], None]) -> None:
+    reader = asyncio.StreamReader()
+    transport, _ = await asyncio.get_running_loop().connect_read_pipe(
+        lambda: asyncio.StreamReaderProtocol(reader), open(fifo, "rb", buffering=0))
+    try:
+        while line := await reader.readline():
+            try:
+                step = json.loads(line)
+                on_progress(int(step["total_percent"]), step["message"])
+            except (ValueError, KeyError):
+                continue
+    finally:
+        transport.close()
+
+
+async def run(cmd: list[str], out_dir: Path, on_progress: Callable[[int, str], None] = lambda percent, step: None) -> Path:
     for name in ("result.json", "result.gcode.3mf"):  # of an earlier attempt
         (out_dir / name).unlink(missing_ok=True)
     log_path = out_dir / "slicer.log"
-    with log_path.open("wb") as log:
+    start = log_path.stat().st_size if log_path.exists() else 0
+    fifo = out_dir / "progress"
+    fifo.unlink(missing_ok=True)
+    os.mkfifo(fifo)
+    # Read and write: opens without waiting for the slicer and never reports an end of file.
+    progress = asyncio.create_task(_read_progress(os.open(fifo, os.O_RDWR | os.O_NONBLOCK), on_progress))
+    cmd = [cmd[0], "--pipe", str(fifo), *cmd[1:]]
+    with log_path.open("ab") as log:
         proc = await asyncio.create_subprocess_exec(*cmd, stdout=log, stderr=asyncio.subprocess.STDOUT, cwd=out_dir)
         try:
             await asyncio.wait_for(proc.wait(), SLICE_TIMEOUT_S)
         except TimeoutError:
             proc.kill()
             raise SliceError(f"slicer timeout after {SLICE_TIMEOUT_S} s")
+        finally:
+            progress.cancel()
+            fifo.unlink()
     result_file = out_dir / "result.json"
     result = json.loads(result_file.read_text()) if result_file.exists() else {}
     output = out_dir / "result.gcode.3mf"
     if proc.returncode != 0 or not output.exists():
-        tail = log_path.read_text(errors="replace").strip().splitlines()[-3:]
-        raise SliceError(result.get("error_string") or f"slicer exit code {proc.returncode}: {' | '.join(tail)}")
+        text = log_path.read_bytes()[start:].decode(errors="replace")
+        # The reason in the log is more precise than the general error_string.
+        reason = "; ".join(log_messages(text, "got error when validate|found slicing warnings"))
+        tail = " | ".join(text.strip().splitlines()[-3:])
+        raise SliceError(reason or result.get("error_string") or f"slicer exit code {proc.returncode}: {tail}")
     return output
+
+
+def gcode_data(path: Path, plate: int) -> tuple[bytes, bool]:
+    """G-code of a plate as stored in the archive and whether it is compressed (raw deflate, unpacked by the browser)."""
+    with zipfile.ZipFile(path) as z:
+        info = z.getinfo(f"Metadata/plate_{plate}.gcode")
+    if info.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
+        raise SliceError("unsupported compression in the sliced file")
+    with path.open("rb") as f:
+        f.seek(info.header_offset + 26)
+        name, extra = struct.unpack("<HH", f.read(4))
+        f.seek(info.header_offset + 30 + name + extra)
+        return f.read(info.compress_size), info.compress_type == zipfile.ZIP_DEFLATED
 
 
 def slice_reports(path: Path) -> list[dict]:
@@ -125,17 +178,28 @@ def slice_report(path: Path, plate: int) -> dict:
     }
 
 
-def set_printer_model_id(path: Path, model_id: str) -> None:
-    """The CLI leaves printer_model_id empty without its vendor data dir; the printer uses it to identify the target."""
-    if not model_id:
-        return
+def plates_without_image(path: Path) -> list[int]:
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+    return sorted(int(m[1]) for n in names if (m := re.fullmatch(r"Metadata/plate_(\d+)\.gcode", n))
+                  and f"Metadata/plate_{m[1]}.png" not in names)
+
+
+def complete_output(path: Path, model_id: str, images: dict[str, bytes]) -> None:
+    """Add plate images and the printer model.
+
+    The CLI leaves printer_model_id empty without its vendor data dir; the printer uses it to identify the target.
+    """
     tmp = path.with_suffix(".tmp")
     with zipfile.ZipFile(path) as src, zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as dst:
         for item in src.infolist():
             data = src.read(item)
             if item.filename == "Metadata/slice_info.config":
                 data = data.replace(b'key="printer_model_id" value=""', f'key="printer_model_id" value="{model_id}"'.encode())
-            dst.writestr(item, data)
+            if item.filename not in images:
+                dst.writestr(item, data)
+        for name, data in images.items():
+            dst.writestr(name, data)
     tmp.replace(path)
 
 

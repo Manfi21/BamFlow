@@ -2,10 +2,12 @@
 
 import asyncio
 import json
+import logging
 from collections.abc import Awaitable, Callable
 
 import aiomqtt
 
+log = logging.getLogger(__name__)
 BASE = "bamflow"
 DISCOVERY = "homeassistant"
 SELECTS = {"printer": "Printer", "machine": "Machine preset", "process": "Process preset", "filament": "Filament preset"}
@@ -32,15 +34,16 @@ class Entities:
                     await client.subscribe(f"{BASE}/button/+/press")
                     await client.subscribe(f"{DISCOVERY}/status")
                     await self._announce()
+                    log.info("MQTT connected")
                     async for message in client.messages:
                         try:
                             await self._handle(str(message.topic), message.payload.decode())
                         except aiomqtt.MqttError:
                             raise
                         except Exception as err:  # a rejected command must not end the connection
-                            print(f"command {message.topic}: {err}", flush=True)
+                            log.warning("MQTT command %s: %s", message.topic, err)
             except aiomqtt.MqttError as err:
-                print(f"MQTT: {err}, reconnecting in 10 s", flush=True)
+                log.warning("MQTT: %s, reconnecting in 10 s", err)
                 self.client = None
                 await asyncio.sleep(10)
 
@@ -66,7 +69,7 @@ class Entities:
             try:
                 await self.client.publish(topic, text, retain=True)
             except aiomqtt.MqttError as err:
-                print(f"MQTT publish failed: {err}", flush=True)
+                log.warning("MQTT publish failed: %s", err)
 
     def _config(self, key: str, name: str, **extra) -> dict:
         return {

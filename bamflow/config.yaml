@@ -1,5 +1,5 @@
 name: BamFlow
-version: "0.1.0"
+version: "0.3.7"
 slug: bamflow
 description: Headless slicing and print queue for Bambu Lab printers (unofficial, works with ha-bambulab)
 arch:
@@ -21,3 +21,9 @@ map:
   # ha-bambulab file cache: /media/ha-bambulab/<serial>/prints
   - type: media
     read_only: false
+options:
+  keep_jobs: 10
+  keep_models: 20
+schema:
+  keep_jobs: int(1,100)
+  keep_models: int(1,200)

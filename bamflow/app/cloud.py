@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections.abc import Callable
 from pathlib import Path
 
 import aiohttp
@@ -17,17 +18,25 @@ class CloudError(Exception):
 
 
 class BambuCloud:
-    def __init__(self, store: Path):
+    def __init__(self, store: Path, shared: Callable[[], dict] = dict):
+        """shared returns the login of ha-bambulab ({} if there is none)."""
         self.store = store
+        self.shared = shared
         self.state = json.loads(store.read_text()) if store.exists() else {}
+        self.rejected: set[str] = set()  # expired tokens
         self.pending: dict = {}  # login step waiting for a code
 
     @property
+    def account(self) -> dict:
+        """Own login if there is one, else the login of ha-bambulab; without logins rejected by the cloud."""
+        return next((a for a in (self.state, self.shared()) if a and a["token"] not in self.rejected), {})
+
+    @property
     def logged_in(self) -> bool:
-        return bool(self.state.get("token"))
+        return bool(self.account.get("token"))
 
     def _api(self, region: str | None = None) -> str:
-        return "https://api.bambulab.cn" if (region or self.state.get("region")) == "china" else "https://api.bambulab.com"
+        return "https://api.bambulab.cn" if (region or self.account.get("region")) == "china" else "https://api.bambulab.com"
 
     def _web(self, region: str) -> str:
         return "https://bambulab.cn" if region == "china" else "https://bambulab.com"
@@ -44,11 +53,13 @@ class BambuCloud:
 
     async def _request(self, method: str, url: str, **kwargs) -> dict:
         headers = dict(HEADERS)
-        if self.logged_in:
-            headers["Authorization"] = f"Bearer {self.state['token']}"
+        token = self.account.get("token")
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
         async with aiohttp.ClientSession(timeout=TIMEOUT) as s, s.request(method, url, headers=headers, **kwargs) as r:
             text = await r.text()
-            if r.status == 401:
+            if r.status == 401 and token:
+                self.rejected.add(token)
                 raise CloudError("Bambu cloud token rejected, please log in again")
             if r.status >= 400:
                 hint = " (blocked by Cloudflare)" if "cloudflare" in text.lower() else ""
@@ -58,21 +69,29 @@ class BambuCloud:
     # --- login -------------------------------------------------------------------------------------------------
 
     async def login(self, email: str, password: str, region: str) -> str:
-        """Returns "ok", "code" (email code sent) or "tfa" (authenticator code required)."""
+        """Returns "ok", "code" (email code sent) or "tfa" (authenticator code required).
+
+        Without password a code is sent: accounts made with Google, Apple or Facebook have none.
+        """
+        if not password:
+            return await self._send_code(email, region)
         url = f"{self._api(region)}/v1/user-service/user/login"
         data = await self._post_login(url, {"account": email, "password": password})
         if data.get("accessToken"):
             self._save(data["accessToken"], region, email)
             return "ok"
         if data.get("loginType") == "verifyCode":
-            await self._post_login(f"{self._api(region)}/v1/user-service/user/sendemail/code",
-                                   {"email": email, "type": "codeLogin"})
-            self.pending = {"step": "code", "email": email, "region": region}
-            return "code"
+            return await self._send_code(email, region)
         if data.get("loginType") == "tfa":
             self.pending = {"step": "tfa", "email": email, "region": region, "tfaKey": data.get("tfaKey", "")}
             return "tfa"
         raise CloudError(f"login failed: {data.get('message') or data}")
+
+    async def _send_code(self, email: str, region: str) -> str:
+        await self._post_login(f"{self._api(region)}/v1/user-service/user/sendemail/code",
+                               {"email": email, "type": "codeLogin"})
+        self.pending = {"step": "code", "email": email, "region": region}
+        return "code"
 
     async def submit_code(self, code: str) -> str:
         p = self.pending
@@ -162,13 +181,20 @@ class BambuCloud:
             raise CloudError("needs a Bambu account login")
 
     async def makerworld_profiles(self, design_id: int) -> list[dict]:
-        """Print profiles of a model."""
+        """Print profiles of a model, most printed first."""
         design = await self._request("GET", f"{self._api()}/v1/design-service/design/{design_id}")
-        return [{"profile_id": i.get("profileId"), "title": i.get("title", ""), "cover": i.get("cover", ""),
+        author = (design.get("designCreator") or {}).get("uid")
+        profiles = sorted(design.get("instances") or [], key=lambda i: -(i.get("printCount") or 0))
+        return [{"creator": (i.get("instanceCreator") or {}).get("name", ""),
+                 "by_author": author is not None and (i.get("instanceCreator") or {}).get("uid") == author,
+                 "prints": i.get("printCount") or 0, "downloads": i.get("downloadCount") or 0,
+                 "ratings": i.get("ratingCount") or 0,
+                 "rating": round((i.get("ratingScoreTotal") or 0) / i["ratingCount"], 1) if i.get("ratingCount") else None,
+                 "profile_id": i.get("profileId"), "title": i.get("title", ""), "cover": i.get("cover", ""),
                  "weight_g": i.get("weight", 0), "prediction_s": i.get("prediction", 0),
-                 "materials": i.get("materialCnt", 0)} for i in design.get("instances") or []]
+                 "materials": i.get("materialCnt", 0)} for i in profiles]
 
-    async def makerworld_download(self, url: str, dest_dir: Path) -> Path:
+    async def makerworld_download(self, url: str, dest_dir: Path, on_progress: Callable[[int], None]) -> Path:
         """Download the 3MF of a MakerWorld model URL (print profile from #profileId-..., else the default)."""
         m = re.search(r"/models/(\d+)", url)
         if not m:
@@ -185,11 +211,11 @@ class BambuCloud:
         dl_url = f"{self._api()}/v1/design-service/instance/{instance['id']}/f3mf?type=download"
         name = re.sub(r"[^\w.-]+", "_", design.get("title") or m.group(1))[:80] + ".3mf"
         dest = dest_dir / name
-        headers = dict(HEADERS, Authorization=f"Bearer {self.state.get('token', '')}")
+        headers = dict(HEADERS, Authorization=f"Bearer {self.account.get('token', '')}")
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=600)) as s:
             async with s.get(dl_url, headers=headers) as r:
                 if r.status >= 400:
-                    raise CloudError(f"MakerWorld download: HTTP {r.status}")
+                    raise CloudError(f"MakerWorld download: HTTP {r.status} {(await r.text())[:200]}")
                 if r.content_type == "application/json":
                     # Some API versions return a signed URL instead of the file.
                     signed = (await r.json()).get("url")
@@ -197,10 +223,20 @@ class BambuCloud:
                         raise CloudError("MakerWorld download: no file URL in response")
                     async with s.get(signed) as r2:
                         r2.raise_for_status()
-                        dest.write_bytes(await r2.read())
+                        await _save_body(r2, dest, on_progress)
                 else:
-                    dest.write_bytes(await r.read())
+                    await _save_body(r, dest, on_progress)
         return dest
+
+
+async def _save_body(r: aiohttp.ClientResponse, dest: Path, on_progress: Callable[[int], None]) -> None:
+    done = 0
+    with dest.open("wb") as f:
+        async for chunk in r.content.iter_chunked(1 << 18):
+            f.write(chunk)
+            done += len(chunk)
+            if r.content_length:
+                on_progress(min(100, done * 100 // r.content_length))
 
 
 def _designs(data: dict) -> dict:

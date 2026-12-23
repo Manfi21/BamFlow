@@ -7,6 +7,7 @@ Headless BambuStudio slicing inside Home Assistant. Prints are sent through the 
 
 - [Requirements](#requirements)
 - [Usage](#usage)
+- [Configuration](#configuration)
 - [Copies](#copies)
 - [Print pipeline](#print-pipeline)
 - [Presets](#presets)
@@ -30,20 +31,34 @@ The page follows the browser language (German or English) and its light or dark 
 
 | Tab | Content |
 |---|---|
-| Print | model with 3D preview, plate and printer, filament (AMS trays), more settings |
-| Pipeline | live printer status, waiting prints, slice jobs |
+| Print | printer status and AMS trays, model with 3D preview, plate and printer, filament (AMS trays), more settings |
+| Pipeline | live printer status, waiting prints, slice jobs, G-code in 3D (layer slider, color by filament or line type) |
 | Filament | spools of the filament library |
 | Account | Bambu login |
+| Log | app log and BambuStudio log per job; check it for personal data before sharing |
 
-1. Optional: log in to the Bambu account in the tab **Account** (password, then e-mail or authenticator code).
+1. Bambu account: the login of ha-bambulab is used if it has one. Otherwise, or for another account, log in in the tab
+   **Account** (password, then e-mail or authenticator code). Accounts made with Google, Apple or Facebook: leave the password
+   empty, Bambu sends a code by e-mail.
    Only the token is stored (`/data/cloud.json`); it expires after about 90 days.
 2. Tab **Print**: drop an STL/3MF, choose a model with **Search MakerWorld**, or paste a model URL
    (`https://makerworld.com/.../models/<id>#profileId-<id>`). Searching works without login, downloading needs it.
 3. Select plate, printer and number of copies. The machine preset follows the printer (0.4 mm nozzle).
 4. Check the AMS trays (suggested: same type, closest color). A warning is shown when filaments of different colors
    use the same tray.
-5. **More settings**: machine, process and filament presets, bed type, print options.
-6. **Add to pipeline**, **Print now** (plate is empty) or **Slice only**.
+5. **Adjustments** (only for this print): supports, walls, infill; collapsed: layer height, top and bottom layers, brim, raft, seam,
+   ironing, fuzzy skin, vase mode, print sequence. Changed values also replace the values of single parts of a 3MF.
+6. **More settings**: machine, process and filament presets, bed type, print options.
+7. **Add to pipeline**, **Print now** (plate is empty) or **Slice only**.
+
+## Configuration
+
+| Option | Default | Meaning |
+|---|---|---|
+| `keep_jobs` | 10 | finished slice jobs kept with sliced file and slicer log |
+| `keep_models` | 20 | uploaded and downloaded models kept |
+
+Everything else is read from Home Assistant or set in the app. Restart the app after a change.
 
 ## Copies
 

@@ -3,10 +3,12 @@
 import asyncio
 import ftplib
 import json
+import logging
 import os
 import re
 import shutil
 import ssl
+from collections.abc import Callable
 from pathlib import Path
 
 import aiohttp
@@ -16,6 +18,7 @@ STORAGE = Path(os.environ.get("HA_STORAGE", "/homeassistant/.storage"))
 CACHE_ROOT = Path(os.environ.get("HA_CACHE_ROOT", "/media/ha-bambulab"))  # ha-bambulab file cache (v3.x): <media>/ha-bambulab/<serial>/prints
 SUPERVISOR = "http://supervisor"
 EXTERNAL = "external"
+log = logging.getLogger(__name__)
 
 
 class PrinterError(Exception):
@@ -53,6 +56,16 @@ def printers() -> list[dict]:
     return result
 
 
+def cloud_account() -> dict:
+    """Bambu login stored by ha-bambulab, {} if it is set up for LAN only."""
+    for entry in _storage("core.config_entries")["entries"]:
+        opts = {**entry.get("data", {}), **entry.get("options", {})}
+        if entry["domain"] == DOMAIN and not entry.get("disabled_by") and opts.get("auth_token"):
+            return {"token": opts["auth_token"], "email": opts.get("email", ""),
+                    "region": "china" if opts.get("region") == "China" else "global"}
+    return {}
+
+
 def printer(serial: str) -> dict:
     found = next((p for p in printers() if p["serial"] == serial), None)
     if found is None:
@@ -72,7 +85,7 @@ async def trays(serial: str) -> list[dict]:
         if e.get("platform") == DOMAIN and e.get("device_id") in children and not e.get("disabled_by")
     ]
     result = []
-    async with aiohttp.ClientSession(headers=_headers()) as s:
+    async with aiohttp.ClientSession(headers=_headers(), timeout=aiohttp.ClientTimeout(total=20)) as s:
         for e in entities:
             slot = _slot(e["unique_id"], children[e["device_id"]])
             if slot is None:
@@ -81,6 +94,7 @@ async def trays(serial: str) -> list[dict]:
                 if r.status != 200:
                     continue
                 attrs = (await r.json()).get("attributes", {})
+            remain = attrs.get("remain")
             result.append({
                 "slot": slot,
                 "label": "External" if slot == EXTERNAL else _slot_label(slot),
@@ -89,6 +103,9 @@ async def trays(serial: str) -> list[dict]:
                 "name": attrs.get("name", ""),
                 "filament_id": attrs.get("filament_id") or "",
                 "empty": bool(attrs.get("empty")),
+                "active": bool(attrs.get("active")),
+                # Only spools with RFID report a level.
+                "remain": remain if attrs.get("remain_enabled") and isinstance(remain, int) and remain >= 0 else None,
             })
     return sorted(result, key=lambda t: (t["slot"] == EXTERNAL, t["slot"] if t["slot"] != EXTERNAL else 0))
 
@@ -115,12 +132,24 @@ async def print_status(serial: str) -> str:
     return sensors["print_status"]["state"]
 
 
+LOCK_SENSORS = ("mqtt_encryption", "developer_lan_mode")
+
+
+def _locked(sensors: dict[str, dict]) -> bool:
+    """Firmware with authorization control and developer mode off: ha-bambulab drops commands but HA reports success."""
+    return [sensors.get(k, {}).get("state") for k in LOCK_SENSORS] == ["on", "off"]
+
+
+async def control_locked(serial: str) -> bool:
+    return _locked(await _sensors(serial, LOCK_SENSORS))
+
+
 async def live_status(serial: str) -> dict:
     """Values for the status card; None where HA has no value."""
     keys = ("print_status", "print_progress", "remaining_time", "current_layer", "total_layers", "subtask_name",
             "nozzle_temp", "bed_temp")
-    sensors = await _sensors(serial, keys)
-    result = {}
+    sensors = await _sensors(serial, keys + LOCK_SENSORS)
+    result: dict = {"locked": _locked(sensors)}
     for key in keys:
         state = sensors.get(key, {}).get("state")
         result[key] = None if state in (None, "unknown", "unavailable", "") else state
@@ -184,26 +213,45 @@ def ams_arguments(mapping: list, used_ids: list[int]) -> tuple[bool, str]:
 
 # --- transfer and print ----------------------------------------------------------------------------------------
 
-async def upload(p: dict, local: Path, name: str) -> str:
+async def _watch_upload(name: str, on_progress: Callable[[int], None]) -> None:
+    """Report the upload progress events of ha-bambulab for a file; without them only the display is missing."""
+    try:
+        async with aiohttp.ClientSession() as s, s.ws_connect(f"{SUPERVISOR}/core/websocket") as ws:
+            await ws.receive_json()
+            await ws.send_json({"type": "auth", "access_token": os.environ.get("SUPERVISOR_TOKEN", "")})
+            await ws.receive_json()
+            await ws.send_json({"id": 1, "type": "subscribe_events", "event_type": "bambu_upload_progress"})
+            async for message in ws:
+                data = message.json().get("event", {}).get("data", {})
+                if data.get("filename") == name and data.get("total"):
+                    on_progress(min(100, data["bytes_sent"] * 100 // data["total"]))
+    except (aiohttp.ClientError, TypeError, ValueError) as err:
+        log.warning("no upload progress: %s", err)
+
+
+async def upload(p: dict, local: Path, name: str, on_progress: Callable[[int], None]) -> str:
     """Put the file on the printer: via the ha-bambulab media cache, else own FTPS upload. Returns the method."""
     cache_dir = CACHE_ROOT / p["serial"] / "prints"
     if CACHE_ROOT.is_dir():
         cache_dir.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(local, cache_dir / name)
         body = {"serial": p["serial"], "cache_path": f"{p['serial']}/prints/{name}", "expected_size": local.stat().st_size}
+        watch = asyncio.create_task(_watch_upload(name, on_progress))
         try:
             async with aiohttp.ClientSession(headers=_headers(), timeout=aiohttp.ClientTimeout(total=900)) as s:
                 async with s.post(f"{SUPERVISOR}/core/api/{DOMAIN}/ensure_cache_file", json=body) as r:
                     text = await r.text()
-            if r.status == 200 and ("uploaded" in text or "present" in text):
+            if r.status == 200 and json.loads(text).get("status") in ("uploaded", "present"):
                 return "ha-bambulab"
             reason = f"HTTP {r.status} {text[:200]}"
-        except (aiohttp.ClientError, TimeoutError) as err:
-            reason = str(err)
-        print(f"ensure_cache_file failed ({reason}), falling back to FTPS", flush=True)
+        except (aiohttp.ClientError, TimeoutError, ValueError) as err:
+            reason = str(err) or type(err).__name__
+        finally:
+            watch.cancel()
+        log.warning("upload via ha-bambulab failed (%s), trying FTPS", reason)
     if not p["host"] or not p["access_code"]:
         raise PrinterError("no printer host/access code in ha-bambulab for FTPS upload")
-    await asyncio.to_thread(ftps_upload, p["host"], p["access_code"], local, name)
+    await asyncio.to_thread(ftps_upload, p["host"], p["access_code"], local, name, on_progress)
     return "ftps"
 
 
@@ -272,7 +320,7 @@ class _ImplicitFTPS(ftplib.FTP_TLS):
         return self.voidresp()
 
 
-def ftps_upload(host: str, access_code: str, local: Path, name: str) -> None:
+def ftps_upload(host: str, access_code: str, local: Path, name: str, on_progress: Callable[[int], None]) -> None:
     ctx = ssl.create_default_context()
     # shortcut: printer certificate not verified (Bambu device CA not bundled); LAN only
     ctx.check_hostname = False
@@ -283,7 +331,8 @@ def ftps_upload(host: str, access_code: str, local: Path, name: str) -> None:
         ftp.login("bblp", access_code)
         ftp.prot_p()
         with local.open("rb") as f:
-            ftp.storbinary(f"STOR /{name}", f)
+            size = local.stat().st_size
+            ftp.storbinary(f"STOR /{name}", f, callback=lambda _: on_progress(f.tell() * 100 // size))
     finally:
         try:
             ftp.quit()

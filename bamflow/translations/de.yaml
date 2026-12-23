@@ -1,0 +1,7 @@
+configuration:
+  keep_jobs:
+    name: Aufbewahrte Slice-Aufträge
+    description: Ältere fertige Aufträge werden mit geslicter Datei und Slicer-Protokoll gelöscht. Die Pipeline ist nicht betroffen.
+  keep_models:
+    name: Aufbewahrte Modelle
+    description: Ältere hochgeladene und heruntergeladene Modelle werden gelöscht, außer ein wartender Auftrag braucht sie noch.

@@ -1,15 +1,13 @@
 # BambuStudio publishes Linux builds only as Ubuntu AppImages (amd64).
 FROM ubuntu:24.04
 
-ARG BUILD_VERSION=dev
 ARG BAMBU_STUDIO_URL=https://github.com/bambulab/BambuStudio/releases/download/v02.09.02.65/BambuStudio_ubuntu24.04-v02.09.02.65-20261208142859.AppImage
 ARG BAMBU_STUDIO_SHA256=7a94fed5e851157dd6ec18877a7657dd6d6407284c592736d3144555ed5bc04c
 ARG THREE_VERSION=0.188.0
 ARG THREE_SHA256=6a831e501974e52888e996ef7f02dd6e4d964e469717f3171249a14049d8b8d9
 
 ENV DEBIAN_FRONTEND=noninteractive \
-    LANG=C.UTF-8 \
-    BUILD_VERSION=${BUILD_VERSION}
+    LANG=C.UTF-8
 
 # Runtime libraries of the bambu-studio binary
 RUN apt-get update \
@@ -42,6 +40,7 @@ WORKDIR /app
 COPY requirements.txt /app/
 RUN python3 -m venv /venv && /venv/bin/pip install --no-cache-dir -r requirements.txt
 
+COPY config.yaml CHANGELOG.md /app/
 COPY app /app/app
 COPY tests /app/tests
 # Flattened system presets in <type>_full/, where the CLI resolves presets of 3MF projects.

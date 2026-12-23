@@ -1,0 +1,7 @@
+configuration:
+  keep_jobs:
+    name: Kept slice jobs
+    description: Older finished jobs with their sliced file and slicer log are deleted. The pipeline is not affected.
+  keep_models:
+    name: Kept models
+    description: Older uploaded and downloaded models are deleted, except those a waiting job needs.

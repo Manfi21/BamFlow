@@ -6,13 +6,17 @@ Run: python -m unittest discover -s tests   (from bamflow/)
 import asyncio
 import json
 import os
+import re
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 from pathlib import Path
 
-from app import ha, mesh, slicer
-from app.cloud import spool_warnings
+import numpy as np
+
+from app import applog, ha, mesh, render, slicer
+from app.cloud import BambuCloud, CloudError, spool_warnings
 from app.profiles import Profiles
 
 PROFILES = Path(os.environ.get("BAMBU_PROFILES", "/opt/bambustudio/resources/profiles"))
@@ -134,6 +138,66 @@ class PreviewTest(unittest.TestCase):
             self.assertEqual(slicer.plate_image(path, 1), b"plate")
 
 
+class CloudLoginTest(unittest.IsolatedAsyncioTestCase):
+    async def test_shared_login_own_login_and_code_without_password(self):
+        with tempfile.TemporaryDirectory() as d:
+            entry = {"domain": "bambu_lab", "data": {}, "options": {"auth_token": "ha", "region": "China", "email": "a"}}
+            storage = {"entries": [{"domain": "other", "data": {"auth_token": "x"}}, entry]}
+            with mock.patch.object(ha, "_storage", lambda name: storage):
+                cloud = BambuCloud(Path(d) / "cloud.json", ha.cloud_account)
+                self.assertEqual((cloud.account["token"], cloud._api()), ("ha", "https://api.bambulab.cn"))
+                calls = []
+
+                async def post(url, body):
+                    calls.append((url.rsplit("/v1/", 1)[1], body))
+                    return {"accessToken": "own"} if "code" in body else {}
+                cloud._post_login = post
+                self.assertEqual(await cloud.login("b", "", "global"), "code")
+                self.assertEqual(calls, [("user-service/user/sendemail/code", {"email": "b", "type": "codeLogin"})])
+                await cloud.submit_code("123456")
+                self.assertEqual(cloud.account["token"], "own")
+                cloud.logout()
+                self.assertEqual(cloud.account["token"], "ha")
+                response = mock.MagicMock(status=401, text=mock.AsyncMock(return_value=""))
+                with mock.patch("aiohttp.ClientSession.request") as request:
+                    request.return_value.__aenter__.return_value = response
+                    with self.assertRaises(CloudError):
+                        await cloud.filaments()
+                self.assertFalse(cloud.logged_in)
+                entry["options"]["auth_token"] = "renewed"
+                self.assertEqual(cloud.account["token"], "renewed")
+                entry["options"]["auth_token"] = ""
+                self.assertFalse(cloud.logged_in)
+
+
+class RenderTest(unittest.TestCase):
+    def test_numpy_runs_on_basic_cpus(self):
+        self.assertLessEqual(set(np._core._multiarray_umath.__cpu_baseline__), {"SSE", "SSE2", "SSE3"})
+
+    def test_front_triangle_is_visible(self):
+        x = np.array([[0, 8, 0], [0, 8, 0], [1, 3, 1]], float)
+        y = np.array([[0, 0, 8], [0, 0, 8], [1, 1, 3]], float)
+        z = np.array([[1] * 3, [5] * 3, [0] * 3], float)
+        front = render._rasterize(x, y, z, 8).reshape(8, 8)
+        self.assertEqual((front[0, 0], front[7, 7], set(front.ravel())), (1, -1, {-1, 1}))
+
+
+class LogTest(unittest.TestCase):
+    def test_entries_newest_first_with_traceback_and_rotated_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "a.log"
+            Path(d, "a.log.1").write_text("2026-12-22T10:00:00+0100 INFO old\n")
+            path.write_text("2026-12-22T11:00:00+0100 ERROR failed\nTraceback\n  line\n2026-12-22T12:00:00+0100 INFO new\n")
+            entries = applog.entries(path, 10)
+            self.assertEqual([e["text"] for e in entries], ["new", "failed\nTraceback\n  line", "old"])
+            self.assertEqual(len(applog.entries(path, 2)), 2)
+
+    def test_version_has_changelog(self):
+        root = Path(__file__).parent.parent
+        version = re.search(r'^version: "(\d+\.\d+\.\d+)"$', (root / "config.yaml").read_text(), re.M)[1]
+        self.assertEqual(re.search(r"^## (.+)$", (root / "CHANGELOG.md").read_text(), re.M)[1], version)
+
+
 class SpoolTest(unittest.TestCase):
     def test_warning_only_if_no_matching_spool_is_enough(self):
         trays = [{"slot": 0, "label": "AMS 1 / 1", "filament_id": "GFA00", "color": "#ffffff"},
@@ -156,7 +220,7 @@ class SliceMetadataTest(unittest.TestCase):
             with zipfile.ZipFile(path, "w") as z:
                 z.writestr("Metadata/slice_info.config", self.INFO)
                 z.writestr("Metadata/plate_1.gcode", "G1")
-            slicer.set_printer_model_id(path, "C12")
+            slicer.complete_output(path, "C12", {})
             report = slicer.slice_report(path, 1)
             self.assertEqual(report["prediction_s"], 894)
             self.assertEqual(report["filaments"], [{"id": 2, "type": "PLA", "color": "#00AE42", "used_g": 3.75}])
@@ -189,7 +253,7 @@ class CliIntegrationTest(unittest.TestCase):
                 files.append(path)
             cmd = slicer.build_command(stl, out, 1, files[:2], files[2:], "Textured PEI Plate", True)
             result = asyncio.run(slicer.run(cmd, out))
-            slicer.set_printer_model_id(result, profiles.machine_model(machine)["model_id"])
+            slicer.complete_output(result, profiles.machine_model(machine)["model_id"], {})
             report = slicer.slice_report(result, 1)
             self.assertGreater(report["prediction_s"], 0)
             self.assertGreater(report["weight_g"], 0)

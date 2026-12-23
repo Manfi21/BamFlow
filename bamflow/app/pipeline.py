@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import logging
 import shutil
 import time
 import uuid
@@ -14,6 +15,7 @@ FREE = ("idle", "finish", "failed")
 ACTIVE = ("prepare", "slicing", "running", "pause")
 START_TIMEOUT_S = 900
 POLL_S = 5
+log = logging.getLogger(__name__)
 
 
 class Pipeline:
@@ -49,36 +51,63 @@ class Pipeline:
         item, q["current"] = q["current"], None
         q["items"].insert(0, dict(item, state="queued"))
         q["error"] = reason
+        log.error("pipeline stopped at %s, plate %s: %s", item["name"], item["plate"], reason)
 
-    async def add(self, serial: str, source: Path, items: list[dict], image: bytes | None = None) -> None:
+    async def add(self, serial: str, source: Path, items: list[dict], images: dict[int, bytes | None]) -> None:
         q = self._queue(serial)
         for item in items:
+            image = images.get(item["plate"])
             item = dict(item, id=uuid.uuid4().hex, state="queued", image=bool(image))
             if image:
                 self.image(item["id"]).write_bytes(image)
-            shutil.copyfile(source, self._file(item))
+            shutil.copyfile(source, self.file(item))
             q["items"].append(item)
         await self._save(serial)
 
-    def _file(self, item: dict) -> Path:
+    def file(self, item: dict) -> Path:
         return self.dir / f"{item['id']}.gcode.3mf"
+
+    def find(self, serial: str, item_id: str) -> dict | None:
+        q = self._queue(serial)
+        return next((i for i in q["items"] + [q["current"]] if i and i["id"] == item_id), None)
 
     def image(self, item_id: str) -> Path:
         return self.dir / f"{item_id}.png"
 
     def _delete(self, item: dict) -> None:
-        self._file(item).unlink(missing_ok=True)
+        self.file(item).unlink(missing_ok=True)
         self.image(item["id"]).unlink(missing_ok=True)
 
     async def remove(self, serial: str, item_id: str) -> None:
+        """Remove a print; the current one is only forgotten, the printer is not stopped."""
         q = self._queue(serial)
-        item = next((i for i in q["items"] if i["id"] == item_id), None)
+        item = self.find(serial, item_id)
         if item is None:
-            raise ValueError("print is not waiting in the pipeline")
-        q["items"].remove(item)
-        self._delete(item)
+            raise ValueError("print is not in the pipeline")
+        if item is q["current"]:
+            self._forget_current(q)
+        else:
+            q["items"].remove(item)
+            self._delete(item)
         if not q["items"]:
             q["error"] = ""
+        await self._save(serial)
+
+    def _forget_current(self, q: dict) -> None:
+        if q["current"]["state"] == "uploading":
+            raise ha.PrinterError("the file is being sent to the printer, try again afterwards")
+        log.info("removed from the pipeline: %s, plate %s", q["current"]["name"], q["current"]["plate"])
+        self._delete(q["current"])
+        q["current"] = None
+
+    async def clear(self, serial: str) -> None:
+        """Remove all prints; the printer is not stopped."""
+        q = self._queue(serial)
+        if q["current"]:
+            self._forget_current(q)
+        for item in q["items"]:
+            self._delete(item)
+        q["items"], q["error"] = [], ""
         await self._save(serial)
 
     async def release(self, serial: str) -> None:
@@ -92,10 +121,15 @@ class Pipeline:
             raise ha.PrinterError("pipeline is empty")
         if status not in FREE:
             raise ha.PrinterError(f"{printer['name']} is not ready (status: {status})")
+        if await ha.control_locked(serial):
+            raise ha.PrinterError(f"{printer['name']} blocks print starts: turn on LAN-only and developer mode on the printer")
+        if q["current"] or not q["items"]:  # changed while waiting for HA
+            raise ha.PrinterError("pipeline has changed, try again")
         item = q["items"].pop(0)
         item.update(state="uploading", seen=False)
         q["current"], q["error"] = item, ""
         await self._save(serial)
+        log.info("%s: starting %s, plate %s", printer["name"], item["name"], item["plate"])
         task = asyncio.create_task(self._start(serial, printer, item))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
@@ -103,10 +137,13 @@ class Pipeline:
     async def _start(self, serial: str, printer: dict, item: dict) -> None:
         q = self._queue(serial)
         try:
-            name = f"{item['name']}_{item['id'][:6]}.gcode.3mf"
-            item["upload"] = await ha.upload(printer, self._file(item), name)
+            # Size in front as in the cache of ha-bambulab, which otherwise fails to rename *.gcode.3mf and shows no picture.
+            size = self.file(item).stat().st_size
+            name = f"{size}-{item['name']}_{item['id'][:6]}.gcode.3mf"
+            item["upload"] = await ha.upload(printer, self.file(item), name, lambda percent: item.update(progress=percent))
             await ha.start_print(printer, name, item["plate"], item["use_ams"], item["ams_mapping"], item["options"])
             item.update(state="printing", started=time.time())
+            log.info("%s: print sent (upload: %s)", printer["name"], item["upload"])
         except Exception as err:  # any failure stops this printer's pipeline
             self._halt(q, f"print start failed: {err}")
         await self._save(serial)
@@ -117,6 +154,8 @@ class Pipeline:
             if not item or item["state"] != "printing":
                 continue
             status = await ha.print_status(serial)
+            if q["current"] is not item:  # removed while waiting for HA
+                continue
             if status in ACTIVE:
                 if item["seen"]:
                     continue
@@ -125,6 +164,7 @@ class Pipeline:
                 if status == "finish":
                     self._delete(item)
                     q["current"] = None
+                    log.info("print finished: %s, plate %s", item["name"], item["plate"])
                 else:
                     self._halt(q, f"print stopped (status: {status})")
             elif status in FREE and time.time() - item["started"] > START_TIMEOUT_S:
@@ -134,9 +174,13 @@ class Pipeline:
             await self._save(serial)
 
     async def run(self) -> None:
+        last = ""
         while True:
             try:
                 await self.poll()
+                last = ""
             except Exception as err:  # HA restarting: keep the state, try again
-                print(f"pipeline: {err}", flush=True)
+                if str(err) != last:
+                    log.warning("printer status: %s", err)
+                last = str(err)
             await asyncio.sleep(POLL_S)

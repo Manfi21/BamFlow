@@ -15,10 +15,16 @@
     <button role="tab" id="tab-pipeline" aria-controls="pipeline-page"><span data-t>Pipeline</span> <span id="badge" class="badge hidden"></span></button>
     <button role="tab" id="tab-filament" aria-controls="filament" data-t>Filament</button>
     <button role="tab" id="tab-account" aria-controls="account" data-t>Account</button>
+    <button role="tab" id="tab-log" aria-controls="log" data-t>Log</button>
   </div>
 </header>
 <main>
+  <div id="job-alert" class="alert hidden" role="alert">
+    <div><b id="job-alert-title"></b><p id="job-alert-text"></p></div>
+    <div class="links"><a href="#log" id="job-alert-log" data-t>Slicer log</a><button class="secondary" id="job-alert-close" data-t>Close</button></div>
+  </div>
   <div role="tabpanel" id="print" aria-labelledby="tab-print">
+    <div id="printers"></div>
     <section>
       <h2><span class="step">1</span> <span data-t>Model</span></h2>
       <div class="sources">
@@ -34,7 +40,7 @@
         </div>
       </div>
       <p id="model-info" role="status"></p>
-      <div id="viewer" class="hidden"></div>
+      <div id="viewer" class="viewer hidden"></div>
       <p id="viewer-status" class="muted"></p>
     </section>
 
@@ -55,6 +61,15 @@
         <div id="mapping"></div>
         <p id="mapping-warning" class="warn" role="status"></p>
         <button id="ams-btn" class="secondary" data-t>Read AMS again</button>
+      </section>
+
+      <section>
+        <div class="head"><h2><span class="step">4</span> <span data-t>Adjustments</span></h2>
+          <button id="tweaks-reset" class="secondary hidden" data-t>Reset</button></div>
+        <p class="muted" data-t>Only for this print. Empty fields keep the value of the preset or the 3MF.</p>
+        <div id="tweaks" class="row"></div>
+        <details><summary data-t>Quality, adhesion, special modes</summary><div id="tweaks-more" class="row"></div></details>
+        <p id="tweaks-hint" class="muted" role="status"></p>
       </section>
 
       <section>
@@ -91,7 +106,8 @@
     <p id="pipeline-error" class="err" role="alert"></p>
     <div id="pipeline"></div>
     <section>
-      <h2 data-t>Slice jobs</h2>
+      <div class="head"><h2 data-t>Slice jobs</h2>
+        <button id="jobs-clear" class="secondary hidden" data-delete-jobs data-t>Delete all finished</button></div>
       <div id="jobs"></div>
     </section>
   </div>
@@ -109,21 +125,38 @@
     <section>
       <h2 data-t>Bambu account</h2>
       <p id="cloud-status" class="muted"></p>
-      <form id="cloud-login" class="hidden">
+      <details id="cloud-login-box" class="hidden"><summary data-t>Log in with a Bambu account</summary>
+      <form id="cloud-login">
+        <p class="muted" data-t>Accounts made with Google, Apple or Facebook: leave the password empty, Bambu sends a code by e-mail.</p>
         <div class="row">
           <div><label for="email" data-t>E-mail</label><input id="email" type="email" autocomplete="username" required></div>
-          <div><label for="password" data-t>Password</label><input id="password" type="password" autocomplete="current-password" required></div>
+          <div><label for="password" data-t>Password</label><input id="password" type="password" autocomplete="current-password"></div>
           <div><label for="region" data-t>Region</label>
             <select id="region"><option value="global">Global</option><option value="china">China</option></select></div>
         </div>
         <button data-t>Log in</button>
       </form>
+      </details>
       <form id="cloud-code" class="hidden">
         <label for="code" id="code-label"></label><input id="code" type="text" autocomplete="one-time-code" required>
         <button data-t>Confirm</button>
       </form>
       <button id="logout-btn" class="secondary hidden" data-t>Log out</button>
       <p id="cloud-error" class="err" role="alert"></p>
+    </section>
+  </div>
+
+  <div role="tabpanel" id="log" aria-labelledby="tab-log" hidden>
+    <section>
+      <h2 data-t>Log</h2>
+      <div class="row">
+        <div><label for="log-source" data-t>Source</label><select id="log-source"></select></div>
+        <div><label for="log-level" data-t>Show</label><select id="log-level">
+          <option value="" data-t>All messages</option><option value="problems" data-t>Warnings and errors</option></select></div>
+      </div>
+      <a id="log-download" data-t>Download</a>
+      <p id="log-error" class="err" role="alert"></p>
+      <div id="log-lines" class="log"></div>
     </section>
   </div>
 </main>
@@ -138,6 +171,18 @@
   <p id="mw-status" class="muted" role="status"></p>
   <div id="mw-results" class="cards"></div>
   <button id="mw-more" class="secondary hidden" data-t>More results</button>
+</dialog>
+<dialog id="gcode" data-t-label="G-code preview">
+  <div class="head"><h2 id="gcode-title"></h2><button class="secondary" id="gcode-close" data-t>Close</button></div>
+  <div class="row">
+    <div id="gcode-plate-box"><label for="gcode-plate" data-t>Plate</label><select id="gcode-plate"></select></div>
+    <div><label for="gcode-color" data-t>Color by</label><select id="gcode-color">
+      <option value="filament" data-t>Filament</option><option value="type" data-t>Line type</option></select></div>
+  </div>
+  <div id="gcode-view" class="viewer"></div>
+  <label for="gcode-layer" id="gcode-status" role="status"></label>
+  <input id="gcode-layer" type="range" min="1" max="1" value="1" disabled>
+  <div id="gcode-legend" class="facts"></div>
 </dialog>
 <script src="static/i18n.js"></script>
 <script src="static/app.js"></script>

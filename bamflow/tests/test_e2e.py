@@ -5,10 +5,13 @@ Needs the BambuStudio CLI with generated *_full presets (container or BAMBU_STUD
 
 import asyncio
 import json
+import re
+import struct
 import os
 import tempfile
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 
 from aiohttp import FormData, web
@@ -32,7 +35,7 @@ def fake_storage(path: Path) -> None:
          "device_id": "dev2"} for n in (1, 2)
     ] + [{"entity_id": f"sensor.{key}", "unique_id": f"{SERIAL}_{key}", "platform": "bambu_lab", "device_id": "dev1"}
          for key in ("print_status", "print_progress", "remaining_time", "current_layer", "total_layers", "nozzle_temp",
-                     "target_nozzle_temp", "bed_temp", "subtask_name")]
+                     "target_nozzle_temp", "bed_temp", "subtask_name", "mqtt_encryption", "developer_lan_mode")]
     for name, data in (("core.config_entries", {"entries": entries}), ("core.device_registry", {"devices": devices}),
                        ("core.entity_registry", {"entities": entities})):
         (path / name).write_text(json.dumps({"data": data}))
@@ -42,11 +45,13 @@ class FakeSupervisor:
     def __init__(self, cache_root: Path):
         self.cache_root = cache_root
         self.prints = []
+        self.websockets = []
         self.status = "idle"
         self.sensors = {"nozzle_temp": "25", "target_nozzle_temp": "0", "bed_temp": "24"}
         self.app = web.Application()
         self.app.add_routes([
             web.get("/core/api/states/{entity}", self.state),
+            web.get("/core/websocket", self.websocket),
             web.post("/core/api/bambu_lab/ensure_cache_file", self.ensure),
             web.post("/core/api/services/bambu_lab/print_project_file", self.print_file),
         ])
@@ -65,8 +70,25 @@ class FakeSupervisor:
     async def ensure(self, request):
         body = await request.json()
         local = self.cache_root / body["cache_path"]
+        for ws in self.websockets:
+            for name, sent in (("other", 9), (local.name, 5), (local.name, 10)):
+                await ws.send_json({"id": 1, "type": "event", "event": {"data": {"filename": name, "bytes_sent": sent, "total": 10}}})
+        await asyncio.sleep(0.05)
         ok = local.is_file() and local.stat().st_size == body["expected_size"]
         return web.json_response({"status": "uploaded" if ok else "error"})
+
+    async def websocket(self, request):
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.send_json({"type": "auth_required"})
+        await ws.receive_json()
+        await ws.send_json({"type": "auth_ok"})
+        assert (await ws.receive_json())["event_type"] == "bambu_upload_progress"
+        self.websockets.append(ws)
+        async for _ in ws:
+            pass
+        self.websockets.remove(ws)
+        return ws
 
     async def print_file(self, request):
         self.prints.append(await request.json())
@@ -147,6 +169,11 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((q["state"], sum(i["objects"] for i in q["items"])), ("waiting", 60))
         self.assertEqual([i["plate"] for i in q["items"]], [1, 2])
         self.assertEqual(self.supervisor.prints, [])  # nothing starts without a release
+        for url in (f"/api/jobs/{job['id']}/gcode?plate=2", f"/api/pipeline/{SERIAL}/{q['items'][1]['id']}/gcode"):
+            r = await self.client.get(url)
+            data = await r.read()
+            gcode = zlib.decompress(data, -15) if r.headers["X-Deflate"] == "1" else data
+            self.assertEqual(gcode, zipfile.ZipFile(job["output"]).read("Metadata/plate_2.gcode"))
 
         self.supervisor.status = "running"  # printer busy with another print
         self.assertEqual((await self.release())[0], 400)
@@ -171,6 +198,233 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         await self.printer_state("running")
         self.assertEqual((await self.printer_state("finish"))["state"], "empty")
         self.assertEqual([p.name for p in self.pipeline.dir.iterdir()], ["pipeline.json"])
+
+    async def slice_with(self, info: dict, changes: dict) -> tuple[dict, str]:
+        """Job and G-code of a cube sliced with changed settings."""
+        body = {"file_id": info["file_id"], "machine": "Bambu Lab P1S 0.4 nozzle", "tweaks": changes}
+        if info["kind"] == "stl":
+            body |= {"process": "0.20mm Standard @BBL X1C", "filaments": ["Bambu PLA Basic @BBL P1S 0.4 nozzle"]}
+        job = await self.run_job(body)
+        self.assertEqual(job["state"], "done", job["message"])
+        return job, zipfile.ZipFile(job["output"]).read("Metadata/plate_1.gcode").decode()
+
+    async def test_changed_settings_reach_the_gcode(self):
+        info = await self.upload("cube.stl", cube_stl(20).encode())
+        r = await self.client.get("/api/tweaks", params={"file_id": info["file_id"], "machine": "Bambu Lab P1S 0.4 nozzle",
+                                                         "process": "0.20mm Standard @BBL X1C"})
+        spec = await r.json()
+        self.assertEqual([spec[k]["value"] for k in ("wall_loops", "sparse_infill_density", "brim_type")], ["2", "15", "auto_brim"])
+        self.assertEqual(spec["layer_height"]["rule"], [0.08, 0.28, 0.01])
+        changes = {"enable_support": "1", "support_type": "normal(auto)", "support_threshold_angle": "45",
+                   "support_on_build_plate_only": "1", "wall_loops": "4", "sparse_infill_density": "30",
+                   "sparse_infill_pattern": "gyroid", "layer_height": "0.16", "top_shell_layers": "7", "bottom_shell_layers": "6",
+                   "brim_type": "outer_only", "brim_width": "8", "raft_layers": "2", "seam_position": "back",
+                   "ironing_type": "top", "fuzzy_skin": "external", "print_sequence": "by object"}
+        _, gcode = await self.slice_with(info, changes)
+        for key, value in (changes | {"sparse_infill_density": "30%"}).items():
+            self.assertIn(f"\n; {key} = {value}\n", gcode)
+        self.assertIn("; FEATURE: Ironing", gcode)
+
+        _, gcode = await self.slice_with(info, {"sparse_infill_density": "100", "brim_type": "outer_only"})
+        self.assertIn("; FEATURE: Brim", gcode)
+        self.assertIn("\n; sparse_infill_pattern = zig-zag\n", gcode)
+        _, gcode = await self.slice_with(info, {"spiral_mode": "1", "wall_loops": "5"})
+        self.assertIn("\n; spiral_mode = 1\n", gcode)
+        self.assertNotIn("; FEATURE: Sparse infill", gcode)
+
+        for bad in ({"wall_loops": "0"}, {"layer_height": "0.5"}, {"seam_position": "x"}, {"start_gcode": "G28"},
+                    {"wall_loops": "2;3"}):
+            r = await self.client.post("/api/jobs", json={"file_id": info["file_id"], "machine": "Bambu Lab P1S 0.4 nozzle",
+                                                          "tweaks": bad})
+            self.assertEqual(r.status, 400, bad)
+
+    async def test_changed_settings_replace_values_of_parts(self):
+        stl = await self.upload("cube.stl", cube_stl(20).encode())
+        job, _ = await self.slice_with(stl, {})
+        project = self.root / "parts.3mf"  # sliced project with own values of the object
+        with zipfile.ZipFile(job["output"]) as z, zipfile.ZipFile(project, "w") as out:
+            for name in z.namelist():
+                data = z.read(name)
+                if name == "Metadata/model_settings.config":
+                    own = b'<metadata key="wall_loops" value="6"/><metadata key="top_shell_layers" value="1"/>'
+                    data = re.sub(rb'(<object id="\d+">)', rb"\1" + own, data)
+                    self.assertIn(own, data)
+                if not name.endswith(".gcode"):
+                    out.writestr(name, data)
+        info = await self.upload("parts.3mf", project.read_bytes())
+        weight = {}
+        for loops in (None, "2"):
+            job, _ = await self.slice_with(info, {"wall_loops": loops} if loops else {})
+            weight[loops] = job["report"]["weight_g"]
+            config = zipfile.ZipFile(job["output"]).read("Metadata/model_settings.config").decode()
+            self.assertEqual('key="wall_loops"' in config, loops is None)
+            self.assertIn('key="top_shell_layers" value="1"', config)  # not changed, kept
+        self.assertGreater(weight[None], weight["2"] * 1.05)
+
+    async def test_slicer_warning_and_error_reason(self):
+        def box(x: int, y: int, z: int, z0: int) -> str:
+            def scale(m: re.Match) -> str:
+                a, b, c = (float(v) for v in m[1].split())
+                return f"vertex {a * x} {b * y} {c * z + z0}"
+            return re.sub(r"vertex (.*)", scale, cube_stl(1))
+        body = {"machine": "Bambu Lab P1S 0.4 nozzle", "process": "0.20mm Standard @BBL X1C",
+                "filaments": ["Bambu PLA Basic @BBL P1S 0.4 nozzle"]}
+        info = await self.upload("overhang.stl", (box(20, 20, 20, 0) + box(60, 20, 5, 20)).encode())
+        job = await self.run_job(body | {"file_id": info["file_id"], "printer": SERIAL, "print": "queue", "mapping": [1]})
+        self.assertEqual(job["state"], "done", job["message"])
+        self.assertIn("floating cantilever", job["warnings"][0])
+        info = await self.upload("gap.stl", (box(20, 20, 5, 0) + box(20, 20, 5, 20)).encode())
+        job = await self.run_job(body | {"file_id": info["file_id"]})
+        self.assertEqual((job["state"], job["message"]), ("error", "Object can't be printed for empty layer between 5 and 20.2."))
+
+    async def test_progress_of_slicing_and_upload(self):
+        info = await self.upload("cube.stl", cube_stl(60).encode())
+        app, seen = self.webapp[self.main.APP], []
+        original = app.slicing_progress
+
+        def progress(job: dict):
+            report = original(job)
+
+            def record(percent: int, step: str) -> None:
+                report(percent, step)
+                seen.append((job["progress"], step))
+            return record
+        app.slicing_progress = progress
+        await self.slice_with(info, {})
+        self.assertIn("Generating walls", [step for _, step in seen])
+        self.assertEqual([p for p, _ in seen], sorted(p for p, _ in seen))
+        self.assertGreater(len({p for p, _ in seen}), 5)
+
+        percent = []
+        file = self.root / "x.gcode.3mf"
+        file.write_bytes(b"x" * 10)
+        watch = asyncio.create_task(ha._watch_upload(file.name, percent.append))
+        while not self.supervisor.websockets:
+            await asyncio.sleep(0.01)
+        self.assertEqual(await ha.upload(ha.printer(SERIAL), file, file.name, lambda p: None), "ha-bambulab")
+        watch.cancel()
+        self.assertEqual(percent, [50, 100])
+
+    async def test_makerworld_download_and_profiles(self):
+        design = {"designCreator": {"uid": 7}, "defaultInstanceId": 2, "title": "Cube", "instances": [
+            {"id": 1, "profileId": 11, "instanceCreator": {"uid": 8, "name": "b"}, "printCount": 5},
+            {"id": 2, "profileId": 12, "instanceCreator": {"uid": 7, "name": "a"}, "printCount": 9, "ratingCount": 2,
+             "ratingScoreTotal": 9}]}
+        body = b"z" * 1_000_000
+
+        async def download(request):
+            return web.Response(body=body if request.match_info["id"] == "2" else b"", status=200 if request.match_info["id"] == "2" else 403,
+                                content_type="application/octet-stream")
+        cloud_app = web.Application()
+        cloud_app.add_routes([web.get("/v1/design-service/design/5", lambda r: web.json_response(design)),
+                              web.get("/v1/design-service/instance/{id}/f3mf", download)])
+        async with TestServer(cloud_app) as server:
+            cloud = self.webapp[self.main.APP].cloud
+            cloud.state = {"token": "t", "region": "global", "email": "e"}
+            cloud._api = lambda region=None: str(server.make_url("")).rstrip("/")
+            profiles = await (await self.client.get("/api/makerworld/design/5")).json()
+            self.assertEqual([(p["profile_id"], p["by_author"], p["prints"], p["rating"]) for p in profiles],
+                             [(12, True, 9, 4.5), (11, False, 5, None)])
+            percent = []
+            path = await cloud.makerworld_download("https://makerworld.com/en/models/5", self.root, percent.append)
+            self.assertEqual((path.read_bytes(), percent[-1]), (body, 100))
+            url = "https://makerworld.com/en/models/5#profileId-11"
+            r = await self.client.post("/api/makerworld", json={"url": url, "progress_id": "1"})
+            self.assertEqual(r.status, 400)
+            self.assertEqual(list((self.root / "data/uploads").iterdir()), [])  # nothing left of the failed download
+
+    async def test_retention_keeps_models_of_waiting_jobs(self):
+        app = self.webapp[self.main.APP]
+        app.keep_models = 2
+        ids = []
+        for n in range(4):
+            ids.append((await self.upload("cube.stl", cube_stl(5).encode()))["file_id"])
+            os.utime(self.root / "data/uploads" / ids[-1], (n, n))
+            if n == 0:
+                app.jobs["w"] = {"id": "w", "file_id": ids[0], "state": "queued", "created": 0}
+        self.assertEqual({p.name for p in (self.root / "data/uploads").iterdir()}, {ids[0], ids[2], ids[3]})
+
+    async def test_locked_printer_refuses_start(self):
+        source = self.root / "x.gcode.3mf"
+        source.write_bytes(b"x")
+        await self.pipeline.add(SERIAL, source, [{"name": "x", "plate": 1, "objects": 1, "prediction_s": 1, "weight_g": 1,
+                                                  "use_ams": False, "ams_mapping": "0", "options": {}}], {})
+        self.supervisor.sensors |= {"mqtt_encryption": "on", "developer_lan_mode": "off"}
+        self.assertTrue((await (await self.client.get(f"/api/printers/{SERIAL}/status")).json())["locked"])
+        r = await self.client.post(f"/api/pipeline/{SERIAL}/release")
+        self.assertEqual(r.status, 400)
+        self.assertIn("developer mode", (await r.json())["error"])
+        self.assertEqual((len((await self.queue())["items"]), self.supervisor.prints), (1, []))
+        self.supervisor.sensors["developer_lan_mode"] = "on"
+        self.assertEqual((await self.client.post(f"/api/pipeline/{SERIAL}/release")).status, 200)
+        while not self.supervisor.prints:
+            await asyncio.sleep(0.01)
+
+    async def test_jobs_survive_restart_and_can_be_deleted(self):
+        info = await self.upload("cube.stl", cube_stl(20).encode())
+        first, _ = await self.slice_with(info, {})
+        r = await self.client.post(f"/api/jobs/{first['id']}/print", json={"printer": SERIAL, "mapping": [1]})
+        second = (await r.json())["id"]
+        while len((await self.queue())["items"]) < 1:
+            await asyncio.sleep(0.02)
+        while (await (await self.client.get("/api/jobs")).json())[0]["state"] != "done":
+            await asyncio.sleep(0.02)
+        app = self.webapp[self.main.APP]
+        app.save_job(dict(app.jobs[first["id"]], id="ab" * 16, state="slicing", output=None))
+
+        jobs = self.main.App().jobs  # restart
+        self.assertEqual({k: j["state"] for k, j in jobs.items()}, {first["id"]: "done", second: "done", "ab" * 16: "error"})
+        self.assertEqual((await self.client.delete(f"/api/jobs/{first['id']}")).status, 200)
+        self.assertFalse((self.root / "data/jobs" / first["id"]).exists())
+        self.assertEqual((await self.client.get(f"/api/jobs/{second}/download")).status, 200)  # own copy
+        app.jobs[second]["state"] = "slicing"
+        self.assertEqual((await self.client.delete(f"/api/jobs/{second}")).status, 400)
+        app.jobs[second]["state"] = "done"
+        self.assertEqual((await self.client.delete("/api/jobs")).status, 200)
+        self.assertEqual(await (await self.client.get("/api/jobs")).json(), [])
+        self.assertEqual(len((await self.queue())["items"]), 1)  # the pipeline has its own files
+
+    async def test_remove_stuck_print_and_clear(self):
+        source = self.root / "x.gcode.3mf"
+        source.write_bytes(b"x")
+        item = {"name": "x", "plate": 1, "objects": 1, "prediction_s": 1, "weight_g": 1, "use_ams": False,
+                "ams_mapping": "0", "options": {}}
+        await self.pipeline.add(SERIAL, source, [item] * 3, {})
+        self.assertEqual((await self.client.post(f"/api/pipeline/{SERIAL}/release")).status, 200)
+        self.assertEqual((await self.client.delete(f"/api/pipeline/{SERIAL}")).status, 400)  # upload is running
+        while (await self.queue())["current"]["state"] != "printing":
+            await asyncio.sleep(0.02)
+        stuck = (await self.queue())["current"]["id"]
+        self.assertEqual((await self.client.delete(f"/api/pipeline/{SERIAL}/{stuck}")).status, 200)
+        q = await self.queue()
+        self.assertEqual((q["state"], len(q["items"])), ("waiting", 2))
+        self.assertEqual((await self.client.delete(f"/api/pipeline/{SERIAL}")).status, 200)
+        self.assertEqual((await self.queue())["state"], "empty")
+        self.assertEqual([p.name for p in (self.root / "data/pipeline").iterdir()], ["pipeline.json"])
+
+    async def test_stl_gets_a_picture(self):
+        info = await self.upload("cube.stl", cube_stl(20).encode())
+        job, _ = await self.slice_with(info, {})
+        with zipfile.ZipFile(job["output"]) as z:
+            sizes = [struct.unpack(">II", z.read(f"Metadata/plate_1{s}.png")[16:24]) for s in ("", "_small")]
+            self.assertEqual(len(z.namelist()), len(set(z.namelist())))
+        self.assertEqual(sizes, [(512, 512), (128, 128)])
+        self.assertEqual((await self.client.get(f"/api/jobs/{job['id']}/image")).content_type, "image/png")
+        await self.client.post(f"/api/jobs/{job['id']}/print", json={"printer": SERIAL, "mapping": [1]})
+        while not (items := (await self.queue())["items"]):
+            await asyncio.sleep(0.02)
+        self.assertEqual((await self.client.get(f"/api/pipeline/{SERIAL}/{items[0]['id']}/image")).status, 200)
+
+    async def test_log_of_failed_job(self):
+        info = await self.upload("cube.stl", cube_stl(20).encode())
+        job = await self.run_job({"file_id": info["file_id"], "machine": "Bambu Lab P1S 0.4 nozzle",
+                                  "process": "0.20mm Standard @BBL X1C", "filaments": ["missing"]})
+        self.assertEqual(job["state"], "error")
+        data = await (await self.client.get("/api/log")).json()
+        self.assertIn(("ERROR", f"cube.stl: {job['message']}"), [(e["level"], e["text"]) for e in data["entries"]])
+        self.assertEqual([(s["id"], s["file"]) for s in data["slicer"]], [(job["id"], "cube.stl")])
+        self.assertEqual((await self.client.get(f"/api/log/slicer/{job['id']}")).status, 200)
+        self.assertEqual((await self.client.get("/api/log/slicer/..%2F..%2Fcloud.json")).status, 404)
 
     async def test_live_status(self):
         self.supervisor.status = "running"
@@ -204,13 +458,13 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         real_run = slicer.run
 
         for drop in (False, True):  # slicer error / objects silently missing
-            async def run(cmd, out_dir):
+            async def run(cmd, out_dir, on_progress):
                 if "--clone-objects" not in cmd:
-                    return await real_run(cmd, out_dir)
+                    return await real_run(cmd, out_dir, on_progress)
                 if not drop:
                     raise slicer.SliceError("cannot be arranged")
                 i = cmd.index("--clone-objects")
-                return await real_run(cmd[:i] + cmd[i + 2:], out_dir)
+                return await real_run(cmd[:i] + cmd[i + 2:], out_dir, on_progress)
             slicer.run = run
             try:
                 info = await self.upload("cube.stl", cube_stl(20).encode())
@@ -231,7 +485,7 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         p = Pipeline(directory, changed)
         source = self.root / "x.3mf"
         source.write_bytes(b"x")
-        await p.add(SERIAL, source, [{"name": "x", "plate": 1}])
+        await p.add(SERIAL, source, [{"name": "x", "plate": 1}], {})
         q = p.queues[SERIAL]
         q["current"] = dict(q["items"].pop(0), state="uploading")
         await p._save(SERIAL)
@@ -256,7 +510,8 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         call = self.supervisor.prints[-1]
         self.assertEqual((call["device_id"], call["plate"], call["use_ams"], call["ams_mapping"], call["timelapse"]),
                          ("dev1", 1, True, "1", True))
-        self.assertTrue((ha.CACHE_ROOT / SERIAL / "prints" / call["filepath"]).is_file())
+        cached = ha.CACHE_ROOT / SERIAL / "prints" / call["filepath"]
+        self.assertTrue(cached.name.startswith(f"{cached.stat().st_size}-"))
 
     async def test_3mf_for_other_printer_uses_equivalent_presets(self):
         # Project made for the X1C, sliced for the P1S with the presets of the 3MF.
