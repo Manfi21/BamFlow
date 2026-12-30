@@ -17,7 +17,8 @@ from pathlib import Path
 
 import aiohttp
 
-DOMAIN = "bambu_lab"
+from .ha_api import DOMAIN, find_printer_devices, get_config_entries, get_devices
+
 STORAGE = Path(os.environ.get("HA_STORAGE", "/homeassistant/.storage"))
 CACHE_ROOT = Path(os.environ.get("HA_CACHE_ROOT", "/media/ha-bambulab"))  # ha-bambulab file cache (v3.x): <media>/ha-bambulab/<serial>/prints
 SUPERVISOR = "http://supervisor"
@@ -82,8 +83,16 @@ def _headers() -> dict:
     return {"Authorization": f"Bearer {os.environ.get('SUPERVISOR_TOKEN', '')}"}
 
 
-def printers() -> list[dict]:
+async def printers() -> list[dict]:
     """Printers configured in ha-bambulab, with host, access code and HA device id."""
+    # Try HA API first (stable, versioned)
+    try:
+        entries = await get_config_entries(DOMAIN)
+        devices = await get_devices()
+        return find_printer_devices(entries, devices)
+    except Exception as err:
+        log.warning("HA API printer discovery failed, falling back to storage: %s", err)
+    # Fallback: direct storage read (deprecated)
     devices = _storage("core.device_registry")["devices"]
     result = []
     for entry in _storage("core.config_entries")["entries"]:
@@ -105,6 +114,33 @@ def printers() -> list[dict]:
     return result
 
 
+def printers_sync() -> list[dict]:
+    """Sync wrapper for printers() — for callers that can't await."""
+    try:
+        return asyncio.run(printers())
+    except RuntimeError:
+        # Already in event loop, run sync fallback
+        devices = _storage("core.device_registry")["devices"]
+        result = []
+        for entry in _storage("core.config_entries")["entries"]:
+            serial = entry.get("data", {}).get("serial")
+            if entry["domain"] != DOMAIN or not serial or entry.get("disabled_by"):
+                continue
+            device = next((d for d in devices if [DOMAIN, serial] in d["identifiers"]), None)
+            if device is None:
+                continue
+            opts = entry.get("options", {})
+            result.append({
+                "serial": serial,
+                "device_type": entry["data"].get("device_type", ""),
+                "name": device.get("name_by_user") or opts.get("name") or device.get("name") or serial,
+                "device_id": device["id"],
+                "host": opts.get("host", ""),
+                "access_code": opts.get("access_code", ""),
+            })
+        return result
+
+
 def cloud_account() -> dict:
     """Bambu login stored by ha-bambulab, {} if it is set up for LAN only."""
     for entry in _storage("core.config_entries")["entries"]:
@@ -116,7 +152,7 @@ def cloud_account() -> dict:
 
 
 def printer(serial: str) -> dict:
-    found = next((p for p in printers() if p["serial"] == serial), None)
+    found = next((p for p in printers_sync() if p["serial"] == serial), None)
     if found is None:
         raise PrinterError(f"printer {serial} not found in ha-bambulab")
     return found

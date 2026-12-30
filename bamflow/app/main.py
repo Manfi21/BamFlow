@@ -418,13 +418,14 @@ class App:
 
     async def on_select(self, key: str, value: str) -> None:
         if key == "printer":
-            value = next((p["serial"] for p in ha.printers() if p["name"] == value), "")
+            printers = await ha.printers()
+            value = next((p["serial"] for p in printers if p["name"] == value), "")
         self.settings[key] = value
         _write_json(DATA / "settings.json", self.settings)
         await self.publish_selects()
 
     async def publish_selects(self) -> None:
-        printers = ha.printers()
+        printers = await ha.printers()
         machine = self.settings.get("machine")
         options = {
             "printer": [p["name"] for p in printers],
@@ -505,9 +506,10 @@ async def index(request):
 @routes.get("/api/meta")
 async def meta(request):
     app: App = request.app[APP]
+    printers = await ha.printers()
     return web.json_response({
         "version": VERSION,
-        "printers": [{k: p[k] for k in ("serial", "name", "device_type")} for p in ha.printers()],
+        "printers": [{k: p[k] for k in ("serial", "name", "device_type")} for p in printers],
         "settings": app.settings,
         "cloud": {"logged_in": app.cloud.logged_in,
                   "own": bool(app.cloud.state) and app.cloud.account == app.cloud.state,
@@ -773,8 +775,9 @@ async def print_job(request):
 @routes.get("/api/pipeline")
 async def list_pipeline(request):
     app: App = request.app[APP]
+    printers = await ha.printers()
     return web.json_response([dict(app.pipeline.state(p["serial"]), serial=p["serial"], name=p["name"])
-                              for p in ha.printers()])
+                              for p in printers])
 
 
 @routes.get("/api/pipeline/{serial}/{item}/image")
@@ -902,7 +905,7 @@ async def health(request):
     elif Path(slicer.BAMBU_STUDIO).exists():
         slicer_ok = True
     cloud_ok = app.cloud.logged_in
-    printers = ha.printers()
+    printers = await ha.printers()
     mqtt_ok = bool(os.environ.get("SUPERVISOR_TOKEN"))
     return web.json_response({
         "status": "ok" if (slicer_ok and (not printers or cloud_ok or True)) else "degraded",
@@ -926,7 +929,8 @@ async def start_background(webapp: web.Application) -> None:
             credentials = await ha.mqtt_credentials()
             await app.entities.setup()
             await app.publish_selects()
-            for p in ha.printers():
+            printers = await ha.printers()
+            for p in printers:
                 await app.entities.setup_pipeline(p["serial"], p["name"])
                 await app.on_pipeline(p["serial"])
             tasks += [asyncio.create_task(app.entities.run(credentials)), asyncio.create_task(app.refresh_pipelines())]

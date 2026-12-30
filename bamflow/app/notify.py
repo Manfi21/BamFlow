@@ -168,7 +168,8 @@ class Notifier:
 
     async def _listen(self) -> None:
         # Own trigger: ha-bambulab has a pause event only from 3.0.2 on.
-        status = {entity: p["serial"] for p in ha.printers() if (entity := ha.status_entity(p["serial"]))}
+        printers = await ha.printers()
+        status = {entity: p["serial"] for p in printers if (entity := ha.status_entity(p["serial"]))}
         commands = [{"type": "subscribe_events", "event_type": f"{ha.DOMAIN}_event"},
                     {"type": "subscribe_events", "event_type": TAP_EVENT}]
         if status:
@@ -188,7 +189,7 @@ class Notifier:
                     self._background(self._tapped(event["data"].get("action") or ""))
                 elif event.get("data", {}).get("type") in EVENTS:
                     data = event["data"]
-                    serial = next((p["serial"] for p in ha.printers() if p["device_id"] == data["device_id"]), None)
+                    serial = next((p["serial"] for p in printers if p["device_id"] == data["device_id"]), None)
                     if serial:
                         self._background(self._printer(serial, *EVENTS[data["type"]], data))
 
