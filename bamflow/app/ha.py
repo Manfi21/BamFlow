@@ -21,6 +21,7 @@ from .ha_api import DOMAIN, find_printer_devices, get_config_entries, get_device
 
 STORAGE = Path(os.environ.get("HA_STORAGE", "/homeassistant/.storage"))
 CACHE_ROOT = Path(os.environ.get("HA_CACHE_ROOT", "/media/ha-bambulab"))  # ha-bambulab file cache (v3.x): <media>/ha-bambulab/<serial>/prints
+SUPERVISOR = os.environ.get("HA_SUPERVISOR", "http://supervisor")
 EXTERNAL = "external"
 FTPS_CERT_DIR = Path(os.environ.get("BAMBU_DATA", "/data")) / "ftps_certs"
 log = logging.getLogger(__name__)

@@ -9,8 +9,12 @@ from pathlib import Path
 
 import aiohttp
 
-SUPERVISOR = os.environ.get("HA_SUPERVISOR", "http://supervisor")
 log = logging.getLogger(__name__)
+
+
+def _supervisor_url() -> str:
+    """Get Supervisor URL from environment (read each time for test compatibility)."""
+    return os.environ.get("HA_SUPERVISOR", "http://supervisor")
 
 # Cache for registry data (TTL seconds)
 _REGISTRY_TTL = 60
@@ -53,7 +57,7 @@ async def _get_json(session: aiohttp.ClientSession, url: str) -> list[dict] | di
 @_cached()
 async def get_config_entries(domain: str | None = None) -> list[dict]:
     """All config entries, optionally filtered by domain."""
-    data = await _get_json(await _session(), f"{SUPERVISOR}/core/api/config/config_entries/entry")
+    data = await _get_json(await _session(), f"{_supervisor_url()}/core/api/config/config_entries/entry")
     if not data:
         return []
     entries = data.get("data", {}).get("entries", [])
@@ -65,7 +69,7 @@ async def get_config_entries(domain: str | None = None) -> list[dict]:
 @_cached()
 async def get_devices() -> list[dict]:
     """All devices from device registry."""
-    data = await _get_json(await _session(), f"{SUPERVISOR}/core/api/config/device_registry/list")
+    data = await _get_json(await _session(), f"{_supervisor_url()}/core/api/config/device_registry/list")
     if not data:
         return []
     return data.get("data", {}).get("devices", [])
@@ -74,7 +78,7 @@ async def get_devices() -> list[dict]:
 @_cached()
 async def get_entities() -> list[dict]:
     """All entities from entity registry."""
-    data = await _get_json(await _session(), f"{SUPERVISOR}/core/api/config/entity_registry/list")
+    data = await _get_json(await _session(), f"{_supervisor_url()}/core/api/config/entity_registry/list")
     if not data:
         return []
     return data.get("data", {}).get("entities", [])
@@ -82,7 +86,7 @@ async def get_entities() -> list[dict]:
 
 async def get_entity_state(entity_id: str) -> dict | None:
     """Single entity state (no caching, real-time)."""
-    data = await _get_json(await _session(), f"{SUPERVISOR}/core/api/states/{entity_id}")
+    data = await _get_json(await _session(), f"{_supervisor_url()}/core/api/states/{entity_id}")
     return data
 
 

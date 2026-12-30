@@ -56,6 +56,21 @@ class FakeSupervisor:
         self.camera = b"jpeg 1"
         self.status = "idle"
         self.sensors = {"nozzle_temp": "25", "target_nozzle_temp": "0", "bed_temp": "24"}
+        # Test data for HA API endpoints
+        self.entries = [{"entry_id": "e1", "domain": "bambu_lab", "title": "P1S", "data": {"serial": SERIAL, "device_type": "P1S"},
+                        "options": {"host": "192.0.2.10", "access_code": "12345678", "name": "Workshop P1S"}, "disabled_by": None}]
+        self.devices = [
+            {"id": "dev1", "identifiers": [["bambu_lab", SERIAL]], "name": f"P1S_{SERIAL}", "via_device_id": None, "name_by_user": None},
+            {"id": "dev2", "identifiers": [["bambu_lab", "AMS1"]], "name": f"P1S_{SERIAL}_AMS_1", "via_device_id": "dev1", "name_by_user": None},
+        ]
+        self.entities = [
+            {"entity_id": f"sensor.ams_tray_{n}", "unique_id": f"P1S_{SERIAL}_AMS_AMS1_tray_{n}", "platform": "bambu_lab",
+             "device_id": "dev2", "disabled_by": None} for n in (1, 2)
+        ] + [{"entity_id": f"sensor.{key}", "unique_id": f"{SERIAL}_{key}", "platform": "bambu_lab", "device_id": "dev1", "disabled_by": None}
+             for key in ("print_status", "print_progress", "remaining_time", "current_layer", "total_layers", "nozzle_temp",
+                         "target_nozzle_temp", "bed_temp", "subtask_name", "mqtt_encryption", "developer_lan_mode")]
+        self.entities += [{"entity_id": e, "unique_id": f"{SERIAL}_{key}", "platform": "bambu_lab", "device_id": "dev1", "disabled_by": None}
+                          for e, key in (("camera.p1s", "camera"), ("switch.p1s_camera", "camera"), ("image.p1s", "cover_image"))]
         self.app = web.Application()
         self.app.add_routes([
             web.get("/core/api/states/{entity}", self.state),
@@ -64,6 +79,10 @@ class FakeSupervisor:
             web.post("/core/api/bambu_lab/ensure_cache_file", self.ensure),
             web.post("/core/api/services/bambu_lab/print_project_file", self.print_file),
             web.post("/core/api/services/notify/mobile_app_test", self.notify),
+            # New HA API endpoints
+            web.get("/core/api/config/config_entries/entry", self.config_entries),
+            web.get("/core/api/config/device_registry/list", self.device_registry),
+            web.get("/core/api/config/entity_registry/list", self.entity_registry),
         ])
 
     async def snapshot(self, request):
@@ -132,6 +151,16 @@ class FakeSupervisor:
         self.prints.append(await request.json())
         return web.json_response([])
 
+    # New HA API endpoints
+    async def config_entries(self, request):
+        return web.json_response({"data": {"entries": self.entries}})
+
+    async def device_registry(self, request):
+        return web.json_response({"data": {"devices": self.devices}})
+
+    async def entity_registry(self, request):
+        return web.json_response({"data": {"entities": self.entities}})
+
 
 @unittest.skipUnless(Path(slicer.BAMBU_STUDIO).exists() and (PROFILES / "BBL" / "machine_full").is_dir(),
                      "BambuStudio CLI with generated *_full presets not available")
@@ -142,12 +171,12 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         for d in ("storage", "media/ha-bambulab", "data"):
             (root / d).mkdir(parents=True)
         fake_storage(root / "storage")
-        os.environ.update(BAMBU_DATA=str(root / "data"), BAMBU_PROFILES=str(PROFILES))
         ha.STORAGE, ha.CACHE_ROOT = root / "storage", root / "media/ha-bambulab"
         self.supervisor = FakeSupervisor(ha.CACHE_ROOT)
         self.sv_server = TestServer(self.supervisor.app)
         await self.sv_server.start_server()
-        ha.SUPERVISOR = str(self.sv_server.make_url("")).rstrip("/")
+        os.environ.update(BAMBU_DATA=str(root / "data"), BAMBU_PROFILES=str(PROFILES),
+                          HA_SUPERVISOR=str(self.sv_server.make_url("")).rstrip("/"))
         import importlib
 
         from app import main
