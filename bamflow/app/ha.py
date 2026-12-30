@@ -17,7 +17,7 @@ from pathlib import Path
 
 import aiohttp
 
-from .ha_api import DOMAIN, SUPERVISOR, find_printer_devices, get_config_entries, get_devices, get_entities
+from .ha_api import DOMAIN, find_printer_devices, get_config_entries, get_devices, get_entities
 
 STORAGE = Path(os.environ.get("HA_STORAGE", "/homeassistant/.storage"))
 CACHE_ROOT = Path(os.environ.get("HA_CACHE_ROOT", "/media/ha-bambulab"))  # ha-bambulab file cache (v3.x): <media>/ha-bambulab/<serial>/prints
@@ -93,9 +93,9 @@ def printers_sync() -> list[dict]:
     """Sync wrapper for printers() — for callers that can't await.
     Falls back to storage if called from within an event loop (e.g. tests)."""
     try:
-        return asyncio.run(printers())
-    except RuntimeError:
-        # Already in event loop - fall back to storage (for tests/compat)
+        # Check if we're already in an event loop first
+        asyncio.get_running_loop()
+        # Already in event loop - fall back to storage
         devices = _storage("core.device_registry")["devices"]
         result = []
         for entry in _storage("core.config_entries")["entries"]:
@@ -115,6 +115,9 @@ def printers_sync() -> list[dict]:
                 "access_code": opts.get("access_code", ""),
             })
         return result
+    except RuntimeError:
+        # No event loop running - safe to use asyncio.run()
+        return asyncio.run(printers())
 
 
 async def cloud_account() -> dict:
@@ -287,10 +290,17 @@ async def live_status(serial: str) -> dict:
     for key in keys:
         state = sensors.get(key, {}).get("state")
         result[key] = None if state in (None, "unknown", "unavailable", "") else state
+    # Compute remaining_s from remaining_time if available
     if result["remaining_time"] is not None:
         # HA shows the sensor in hours by default, the user can select another unit.
-        unit = sensors["remaining_time"].get("attributes", {}).get("unit_of_measurement", "min")
-        result["remaining_s"] = round(float(result["remaining_time"]) * {"s": 1, "min": 60, "h": 3600, "d": 86400}[unit])
+        rt_sensor = sensors.get("remaining_time", {})
+        unit = rt_sensor.get("attributes", {}).get("unit_of_measurement", "min")
+        try:
+            result["remaining_s"] = round(float(result["remaining_time"]) * {"s": 1, "min": 60, "h": 3600, "d": 86400}[unit])
+        except (ValueError, KeyError, TypeError):
+            result["remaining_s"] = None
+    else:
+        result["remaining_s"] = None
     del result["remaining_time"]
     return result
 
