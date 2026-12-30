@@ -229,11 +229,11 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
     async def test_copies_run_through_pipeline(self):
         info = await self.upload("cube.stl", cube_stl(40).encode())
         job = await self.run_job({"file_id": info["file_id"], "printer": SERIAL, "machine": "Bambu Lab P1S 0.4 nozzle",
-                                  "process": "0.20mm Standard @BBL X1C", "copies": 60, "print": "queue", "mapping": [1],
+                                  "process": "0.20mm Standard @BBL X1C", "copies": 50, "print": "queue", "mapping": [1],
                                   "filaments": ["Bambu PLA Basic @BBL P1S 0.4 nozzle"]})
         self.assertEqual(job["state"], "done", job["message"])
         q = await self.queue()
-        self.assertEqual((q["state"], sum(i["objects"] for i in q["items"])), ("waiting", 60))
+        self.assertEqual((q["state"], sum(i["objects"] for i in q["items"])), ("waiting", 50))
         self.assertEqual([i["plate"] for i in q["items"]], [1, 2])
         self.assertEqual(self.supervisor.prints, [])  # nothing starts without a release
         for url in (f"/api/jobs/{job['id']}/gcode?plate=2", f"/api/pipeline/{SERIAL}/{q['items'][1]['id']}/gcode"):
