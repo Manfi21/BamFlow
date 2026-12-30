@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.20
+
+- Stability: handle corrupt pipeline.json, options.json, settings.json gracefully at startup
+- Security: FTPS upload now uses TOFU (Trust on First Use) for TLS certificate verification
+- Pipeline: retry print start without re-upload when upload succeeded but start_print failed
+- Limits: MAX_COPIES reduced from 500 to 50 to prevent OOM
+- Cleanup: remove cache file on upload failure; clear rejected token set on new login
+- Logging: unparseable slicer progress lines logged at debug level
+- Error messages sanitized (file paths hidden)
+- Backup config: clarified pipeline queue is ephemeral/not backed up
+- Health endpoint: GET /api/health returns slicer, cloud, printer, mqtt status
+- Config: SLICER_VERSION configurable via BAMBU_SLICER_VERSION env var
+- API: /api/meta no longer exposes email
+- Architecture: ha-bambulab storage coupling removed — printers, cloud account, trays, sensors now use HA Supervisor API
+
 ## 0.3.19
 
 - Ready-made images for amd64 and arm64 from GitHub: Home Assistant downloads BamFlow instead of building it
