@@ -141,14 +141,41 @@ def printers_sync() -> list[dict]:
         return result
 
 
-def cloud_account() -> dict:
+async def cloud_account() -> dict:
     """Bambu login stored by ha-bambulab, {} if it is set up for LAN only."""
+    try:
+        entries = await get_config_entries(DOMAIN)
+        for entry in entries:
+            opts = {**entry.get("data", {}), **entry.get("options", {})}
+            if not entry.get("disabled_by") and opts.get("auth_token"):
+                return {"token": opts["auth_token"], "email": opts.get("email", ""),
+                        "region": "china" if opts.get("region") == "China" else "global"}
+    except Exception as err:
+        log.warning("HA API cloud_account failed, falling back to storage: %s", err)
+    # Fallback: direct storage read
     for entry in _storage("core.config_entries")["entries"]:
         opts = {**entry.get("data", {}), **entry.get("options", {})}
         if entry["domain"] == DOMAIN and not entry.get("disabled_by") and opts.get("auth_token"):
             return {"token": opts["auth_token"], "email": opts.get("email", ""),
                     "region": "china" if opts.get("region") == "China" else "global"}
     return {}
+
+
+def cloud_account_sync() -> dict:
+    """Sync wrapper for cloud_account() — for callers that can't await."""
+    # Check if we're already in an event loop first
+    try:
+        asyncio.get_running_loop()
+        # Already in event loop - use storage fallback directly
+        for entry in _storage("core.config_entries")["entries"]:
+            opts = {**entry.get("data", {}), **entry.get("options", {})}
+            if entry["domain"] == DOMAIN and not entry.get("disabled_by") and opts.get("auth_token"):
+                return {"token": opts["auth_token"], "email": opts.get("email", ""),
+                        "region": "china" if opts.get("region") == "China" else "global"}
+        return {}
+    except RuntimeError:
+        # No event loop running - safe to use asyncio.run()
+        return asyncio.run(cloud_account())
 
 
 def printer(serial: str) -> dict:

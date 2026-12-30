@@ -144,7 +144,7 @@ class CloudLoginTest(unittest.IsolatedAsyncioTestCase):
             entry = {"domain": "bambu_lab", "data": {}, "options": {"auth_token": "ha", "region": "China", "email": "a"}}
             storage = {"entries": [{"domain": "other", "data": {"auth_token": "x"}}, entry]}
             with mock.patch.object(ha, "_storage", lambda name: storage):
-                cloud = BambuCloud(Path(d) / "cloud.json", ha.cloud_account)
+                cloud = BambuCloud(Path(d) / "cloud.json", ha.cloud_account_sync)
                 self.assertEqual((cloud.account["token"], cloud._api()), ("ha", "https://api.bambulab.cn"))
                 calls = []
 

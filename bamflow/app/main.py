@@ -46,7 +46,7 @@ class App:
         self.profiles = Profiles(PROFILES_DIR)
         url = (options.get("slicer_url") or "").strip()
         self.remote = RemoteSlicer(url, options.get("slicer_key") or "") if url else None
-        self.cloud = BambuCloud(DATA / "cloud.json", ha.cloud_account)
+        self.cloud = BambuCloud(DATA / "cloud.json", ha.cloud_account_sync)
         self.settings = _read_json(DATA / "settings.json")
         self.jobs: dict[str, dict] = self.load_jobs()
         self.queue: asyncio.Queue = asyncio.Queue()
