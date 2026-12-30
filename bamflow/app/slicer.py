@@ -1,6 +1,7 @@
 """BambuStudio CLI: slice STL/3MF into a printable .gcode.3mf and read project/slice metadata."""
 
 import asyncio
+import contextlib
 import html
 import json
 import logging
@@ -52,6 +53,24 @@ def project_info(path: Path) -> dict:
         "bed_type": settings.get("curr_bed_type", ""),
         "filaments": filaments,
     }
+
+
+def stored_info(path: Path) -> dict:
+    """project_info with the reports of the sliced plates and the plates that still have their model.
+
+    Files sent to a printer often have only the G-code, or the model of one plate.
+    """
+    info = project_info(path)
+    with zipfile.ZipFile(path) as z:
+        names = set(z.namelist())
+        model, config = (z.read(n).decode() if n in names else "" for n in ("3D/3dmodel.model", "Metadata/model_settings.config"))
+    reports = slice_reports(path) if "Metadata/slice_info.config" in names else []
+    model_plates = []
+    for plate in range(1, info["plates"] + 1):
+        with contextlib.suppress(SliceError):
+            plate_items(model, config, plate)
+            model_plates.append(plate)
+    return dict(info, sliced=[r for r in reports if f"Metadata/plate_{r['plate']}.gcode" in names], model_plates=model_plates)
 
 
 def project_settings(path: Path) -> dict:

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from . import ha
 
-FREE = ("idle", "finish", "failed")
+FREE = ha.FREE
 ACTIVE = ("prepare", "slicing", "running", "pause")
 START_TIMEOUT_S = 900
 POLL_S = 5

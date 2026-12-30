@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const FROM_3MF = "";
 const OPTIONS = ["bed_leveling", "flow_cali", "vibration_cali", "layer_inspect", "timelapse"];
-const TABS = { print: "print", pipeline: "pipeline-page", filament: "filament", account: "account", log: "log" };
+const TABS = { print: "print", pipeline: "pipeline-page", filament: "filament", files: "files", account: "account", log: "log" };
 let meta = {}, model = null, trays = [], mapping = [], plate = 1, previewId = 0;
 
 // --- helpers ---
@@ -40,6 +40,7 @@ function openTab(name) {
     $(panel).hidden = tab !== name;
   }
   history.replaceState(null, "", `#${name}`);
+  if (name === "files") loadFiles();
   poll();
 }
 Object.keys(TABS).forEach((name, i, all) => {
@@ -70,6 +71,7 @@ async function loadMeta() {
   show("logout-btn", c.own);
   $("mw-fav").disabled = !c.logged_in;
   loadFilaments();
+  if (!$("files").hidden) loadFiles();
   fill($("printer"), meta.printers.map(p => ({ value: p.serial, label: p.name })), meta.settings.printer);
   fill($("bed"), meta.bed_types, "", t("Default"));
   fill($("machine"), await api("api/presets?type=machine"), meta.settings.machine);
@@ -78,9 +80,12 @@ async function loadMeta() {
 }
 
 // The machine preset is inside the collapsed settings, so it follows the printer.
+function printerModel(serial) {
+  const type = meta.printers.find(p => p.serial === serial)?.device_type || "";
+  return `Bambu Lab ${{ X1C: "X1 Carbon", A1MINI: "A1 mini" }[type] || type}`;
+}
 function selectMachine() {
-  const type = meta.printers.find(p => p.serial === $("printer").value)?.device_type || "";
-  const name = `Bambu Lab ${{ X1C: "X1 Carbon", A1MINI: "A1 mini" }[type] || type} 0.4 nozzle`;
+  const name = `${printerModel($("printer").value)} 0.4 nozzle`;
   if ([...$("machine").options].some(o => o.value === name)) $("machine").value = name;
 }
 
@@ -156,12 +161,14 @@ function showModel(info) {
     ? ` <span class="muted">${esc(info.machine)} · ${t("{n} plate(s)", { n: info.plates })}</span> ${info.filaments.map(f => swatch(f.color)).join(" ")}` : "");
   $("copies").value = 1;
   tweaks = {};
-  render($("plates"), info.plates < 2 ? "" : info.plate_names.map((name, i) => `<label class="chip">
-    <input type="radio" name="plate" value="${i + 1}" ${i ? "" : "checked"}>` +
+  const plates = info.model_plates || info.plate_names.map((_, i) => i + 1);  // stored files can miss the model of a plate
+  $("plates").rendered = null;
+  render($("plates"), info.plates < 2 ? "" : info.plate_names.map((name, i) => !plates.includes(i + 1) ? "" : `<label class="chip">
+    <input type="radio" name="plate" value="${i + 1}" ${i + 1 === plates[0] ? "checked" : ""}>` +
     (info.plate_images[i] ? `<img alt="" src="api/files/${info.file_id}/image?plate=${i + 1}">` : "") +
     `<b>${t("Plate")} ${i + 1}</b>${esc(name)}</label>`).join(""));
   show("steps", true);
-  selectPlate(1);
+  selectPlate(plates[0]);
   loadPresets().catch(showError);
 }
 async function selectPlate(n) {
@@ -410,6 +417,271 @@ function ams(list) {
     `<div class="tray ${tray.active ? "active" : ""} ${tray.empty ? "empty" : ""}" title="${esc(tray.name)}">${trayInfo(tray)}</div>`).join("")}</div>` : "";
 }
 
+// --- printer card ---
+
+const svg = body => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
+const ICONS = {
+  light: svg(`<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/>`),
+  camera: svg(`<rect x="3" y="7" width="12" height="10" rx="2"/><path d="m15 11 6-3v8l-6-3"/>`),
+  move: svg(`<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>`),
+  file: svg(`<path d="M14 3H6v18h12V7zM14 3v4h4"/>`),
+  info: svg(`<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/>`),
+  nozzle: svg(`<path d="M7 3h10v7H7zM8 10l2.5 6h3L16 10M12 19v2"/>`),
+  bed: svg(`<path d="M3 18h18M5 14h14M8 10c-1.5-2 1.5-3 0-5M12 10c-1.5-2 1.5-3 0-5M16 10c-1.5-2 1.5-3 0-5"/>`),
+  fan: svg(`<circle cx="12" cy="12" r="1.8"/><path d="M12 10.2C9 7 10 3 13 3s3 4-1 7.2M13.8 12c3.2-3 7.2-2 7.2 1s-4 3-7.2-1M12 13.8c3 3.2 2 7.2-1 7.2s-3-4 1-7.2M10.2 12C7 15 3 14 3 11s4-3 7.2 1"/>`),
+  pause: svg(`<path d="M9 5v14M15 5v14"/>`), resume: svg(`<path d="M7 4.5v15l12-7.5z"/>`), stop: svg(`<rect x="6" y="6" width="12" height="12" rx="1.5"/>`),
+};
+const STATE_KIND = { running: "run", prepare: "run", slicing: "run", init: "run", pause: "warn", failed: "err", offline: "off", unknown: "off" };
+// Adjustable tiles: value and target in the status, limits as in ha-bambulab.
+const TILES = {
+  nozzle_temp: { label: "Nozzle", icon: "nozzle", value: "nozzle_temp", target: "target_nozzle_temp", unit: "°C", max: 320, step: 1, presets: [0, 220, 250] },
+  bed_temp: { label: "Bed", icon: "bed", value: "bed_temp", target: "target_bed_temp", unit: "°C", max: 120, step: 1, presets: [0, 55, 80] },
+  cooling_fan: { label: "Part cooling fan", icon: "fan", value: "cooling_fan_speed", unit: "%", max: 100, step: 10, presets: [0, 50, 100] },
+  aux_fan: { label: "Auxiliary fan", icon: "fan", value: "aux_fan_speed", unit: "%", max: 100, step: 10, presets: [0, 50, 100] },
+  chamber_fan: { label: "Chamber fan", icon: "fan", value: "chamber_fan_speed", unit: "%", max: 100, step: 10, presets: [0, 50, 100] },
+};
+let liveStatus = {};
+
+function readable(value) { return value == null ? null : esc(t(String(value).replaceAll("_", " "))); }
+function clock(time) {
+  const d = new Date(time);
+  if (!time || isNaN(d)) return "";
+  const day = d.toDateString() === new Date().toDateString() ? {} : { weekday: "short" };
+  return d.toLocaleString(LANG, { ...day, hour: "2-digit", minute: "2-digit" });
+}
+function cardHead(q, s) {
+  const state = s.print_status || "unknown";
+  const toggle = (name, on, label) => `<button class="round" data-toggle="${name}" aria-pressed="${!!on}" aria-label="${t(label)}" title="${t(label)}">${ICONS[name]}</button>`;
+  return `<h2>${esc(q.name)}</h2><span class="state" data-kind="${STATE_KIND[state] || "ok"}">${t(state)}</span><span class="pc-tools">` +
+    toggle("light", s.light_on, "Light") + toggle("camera", s.camera_on, "Camera") +
+    `<button class="round" data-move aria-label="${t("Move axes")}" title="${t("Move axes")}">${ICONS.move}</button>` +
+    `<button class="round" data-info aria-label="${t("Printer details")}" title="${t("Printer details")}">${ICONS.info}</button></span>`;
+}
+function cardAlerts(q, s) {
+  return [s.locked && tr(`${q.name} blocks print starts: turn on LAN-only and developer mode on the printer`),
+    s.print_error === "on" && t("Print error"), s.hms === "on" && t("Printer reports errors")]
+    .filter(Boolean).map(text => `<p class="pc-alert">⚠ ${esc(text)}</p>`).join("");
+}
+function cardJob(q, s) {
+  const name = q.current?.name || s.subtask_name || "";
+  const cover = name ? `<img alt="" src="api/printers/${q.serial}/image?job=${encodeURIComponent(name)}" onerror="this.remove()">` : "";
+  if (!isActive(s)) {
+    const text = { finish: "Print finished", failed: "Print failed", offline: "Printer is offline", idle: "Ready to print" }[s.print_status] || "No print running";
+    return `<div class="pc-title">${cover}<div><b>${t(text)}</b><span class="muted">${esc(name)}</span></div></div>`;
+  }
+  const p = Math.round(+s.print_progress || 0), stage = ["printing", "idle", "offline"].includes(s.stage) ? null : s.stage;
+  const paused = s.print_status === "pause", end = clock(s.end_time);
+  const fact = (label, value) => value ? `<div><span class="muted">${t(label)}</span><b>${value}</b></div>` : "";
+  return `<div class="pc-title">${cover}<div><b>${esc(name)}</b><span class="muted">${readable(stage) || ""}</span></div><strong>${p}<small> %</small></strong></div>
+    <progress max="100" value="${p}" aria-label="${t("Progress")}"></progress>
+    <div class="pc-facts">${fact("Time left", s.remaining_s != null && fmtTime(s.remaining_s))}${fact("Done at", end)}${
+      fact("Layer", +s.total_layers && `${esc(s.current_layer ?? 0)} / ${esc(s.total_layers)}`)}</div>
+    <div class="pc-actions"><button data-control="${paused ? "resume" : "pause"}">${ICONS[paused ? "resume" : "pause"]}${t(paused ? "Resume" : "Pause")}</button>
+      <button class="danger" data-control="stop">${ICONS.stop}${t("Stop")}</button></div>
+    ${s.objects?.length > 1 ? `<div class="pc-actions"><button class="secondary" data-skip>${t("Skip objects")}</button></div>` : ""}`;
+}
+function cardTiles(s) {
+  const tiles = Object.entries(TILES).filter(([, tile]) => s[tile.value] != null).map(([key, tile]) => {
+    const target = Math.round(+s[tile.target] || 0);
+    return `<button class="tile ${target || (!tile.target && +s[tile.value]) ? "on" : ""}" data-tile="${key}">${ICONS[tile.icon]}<span class="muted">${t(tile.label)}</span>` +
+      `<b>${Math.round(s[tile.value])}<small>${tile.target && s[tile.target] != null ? ` / ${target}` : ""} ${tile.unit}</small></b></button>`;
+  }).join("");
+  // HA offers the speed only during a print; the profile sensor always has a value.
+  const options = s.speed_options || [], speed = s.speed || s.speed_profile;
+  return `<div class="pc-tiles">${tiles}</div>` + (options.length > 1 ? `<div class="segments" role="group" aria-label="${t("Speed")}">${options.map(o =>
+    `<button data-speed="${esc(o)}" aria-pressed="${o === speed}" ${s.speed ? "" : "disabled"}>${readable(o)}</button>`).join("")}</div>` : "");
+}
+// Front of a spool: the winding has the filament color and shrinks with the level (full if it is unknown).
+function spool(tray) {
+  const c = !tray.empty && /^#[0-9a-f]{6}/i.test(tray.color) ? tray.color.slice(0, 7) : "", size = 12 + 9 * (tray.remain ?? 100) / 100;
+  const holes = [0, 60, 120, 180, 240, 300].map(a => `<circle class="hole" cx="24" cy="16.2" r="1.5" transform="rotate(${a} 24 24)"/>`).join("");
+  return `<svg class="reel" viewBox="0 0 48 48" aria-hidden="true"><circle class="flange" cx="24" cy="24" r="23"/>` +
+    (c ? `<circle cx="24" cy="24" r="${size}" fill="${c}"/>` + [14, 16, 18, 20].filter(n => n < size).map(n => `<circle class="wind" cx="24" cy="24" r="${n}"/>`).join("") +
+      `<path class="shine" d="M24 24 9 9A21 21 0 0 1 24 3zM24 24l15 15a21 21 0 0 1-15 6z"/>` : "") +
+    `<circle class="hub" cx="24" cy="24" r="11"/>${holes}<circle class="hole" cx="24" cy="24" r="4.5"/></svg>`;
+}
+function cardAms(s) {
+  const units = new Map();
+  for (const tray of s.trays) {
+    const unit = tray.slot === "external" ? t("External") : tray.label.split(" / ")[0];
+    units.set(unit, [...units.get(unit) || [], tray]);
+  }
+  return [...units].map(([unit, list]) => {
+    const climate = (s.ams || []).find(a => a.label === unit) || {};
+    return `<div class="unit" style="--n:${list.length}"><div class="unit-head"><b>${esc(unit)}</b><span class="muted">${
+      [climate.humidity != null && `${t("Humidity")} ${Math.round(climate.humidity)} %`, climate.temperature != null && `${Math.round(climate.temperature)} °C`].filter(Boolean).join(" · ")}</span></div>
+      <div class="slots">${list.map((tray, i) => {
+        const level = tray.remain == null || tray.empty ? "" : `<span class="level" title="${tray.remain} %"><i style="width:${tray.remain}%"></i></span>`;
+        return `<button class="slot ${tray.active ? "active" : ""} ${tray.empty ? "empty" : ""}" title="${esc(tray.name)}" data-slot="${esc(tray.slot)}">` +
+          `${tray.slot === "external" ? "" : `<em>${i + 1}</em>`}${spool(tray)}<b>${esc(tray.empty ? t("empty") : tray.type || "?")}</b>` +
+          `<span class="muted">${esc(tray.empty ? "" : tray.name)}</span>${level}</button>`;
+      }).join("")}</div></div>`;
+  }).join("");
+}
+// The frame stays in place and only changed parts are drawn again: the camera does not flicker.
+function renderPrinters(queues, live) {
+  liveStatus = Object.fromEntries(queues.map((q, n) => [q.serial, live[n]]));
+  render($("printers"), queues.map(q => `<section class="pcard" data-serial="${esc(q.serial)}"><div class="pc-head"></div><div class="pc-alerts"></div>
+    <div class="pc-view"><img alt="${t("Camera")}" hidden><span class="muted">${t("No picture")}</span><em>LIVE</em></div>
+    <div class="pc-side"><div class="pc-job"></div><div class="pc-climate"></div></div><div class="pc-ams"></div></section>`).join("") ||
+    `<section>${t("No printer found in the Bambu Lab integration.")}</section>`);
+  queues.forEach((q, n) => {
+    const s = live[n], card = $("printers").children[n], part = name => card.querySelector(`.pc-${name}`);
+    render(part("head"), cardHead(q, s));
+    render(part("alerts"), cardAlerts(q, s));
+    render(part("job"), cardJob(q, s));
+    render(part("climate"), cardTiles(s));
+    render(part("ams"), cardAms(s));
+    if (!$("print").hidden && !document.hidden) loadPicture(part("view"), q, s);
+  });
+}
+function loadPicture(view, q, s) {
+  const source = s.camera_on ? "live" : `cover ${s.subtask_name || ""}`;
+  if (view.loading || (!s.camera_on && view.source === source)) return;
+  view.loading = true;
+  const load = live => {
+    const next = new Image(), done = ok => {
+      if (!ok && live) return load(false);  // the camera sends nothing: cover image
+      view.loading = false;
+      view.source = source;
+      view.classList.toggle("live", ok && live);
+      const img = view.querySelector("img");
+      img.hidden = !ok;
+      if (ok) img.src = next.src;
+    };
+    next.onload = () => done(true);
+    next.onerror = () => done(false);
+    next.src = `api/printers/${q.serial}/image?${live ? "live=1&" : ""}t=${Date.now()}`;
+  };
+  load(!!s.camera_on);
+}
+
+async function printerAction(serial, action, value) {
+  const buttons = [...document.querySelectorAll(`.pcard[data-serial="${serial}"] button:enabled, #sheet-body button:enabled`)];
+  const error = $("sheet").open ? "sheet-error" : "printer-error";
+  buttons.forEach(b => { b.disabled = true; });
+  try {
+    await api(`api/printers/${serial}/control`, { json: { action, value } });
+    showError("", error);
+  } catch (err) { showError(err, error); }
+  buttons.forEach(b => { b.disabled = false; });
+  poll();
+}
+$("printers").onclick = e => {
+  const button = e.target.closest("button"), d = button?.dataset;
+  if (!d) return;
+  const serial = button.closest(".pcard").dataset.serial;
+  if (d.toggle) printerAction(serial, `${d.toggle}_${button.getAttribute("aria-pressed") === "true" ? "off" : "on"}`);
+  else if (d.speed) printerAction(serial, "speed", d.speed);
+  else if (d.control) { if (d.control !== "stop" || confirm(t("Stop this print? It cannot be resumed."))) printerAction(serial, d.control); }
+  else if (d.tile) openTile(serial, d.tile);
+  else if (d.slot) openTray(serial, d.slot);
+  else if ("move" in d) openMove(serial);
+  else if ("skip" in d) openSkip(serial);
+  else if ("info" in d) openDetails(serial);
+};
+function openSheet(title, body) {
+  $("sheet-title").textContent = title;
+  $("sheet-body").innerHTML = body;
+  $("sheet-body").onclick = null;
+  showError("", "sheet-error");
+  $("sheet").showModal();
+}
+function openTile(serial, key) {
+  const tile = TILES[key], s = liveStatus[serial], value = Math.round(+s[tile.target || tile.value] || 0);
+  openSheet(t(tile.label), `<form id="tile-form"><p class="muted">${t("Now")}: ${Math.round(s[tile.value])} ${tile.unit}</p>
+    <div class="set-value"><input id="tile-value" type="number" min="0" max="${tile.max}" step="${tile.step}" value="${value}" required aria-label="${t("Target")}"> ${tile.unit}</div>
+    <input id="tile-range" type="range" min="0" max="${tile.max}" step="${tile.step}" value="${value}" aria-label="${t("Target")}">
+    <div class="segments">${tile.presets.map(p => `<button type="button" data-preset="${p}">${p ? `${p} ${tile.unit}` : t("Off")}</button>`).join("")}</div>
+    <button class="wide">${t("Apply")}</button></form>`);
+  const set = v => { $("tile-value").value = $("tile-range").value = v; };
+  $("tile-range").oninput = e => set(e.target.value);
+  $("tile-value").oninput = e => { $("tile-range").value = e.target.value; };
+  $("tile-form").onclick = e => { if (e.target.dataset.preset) set(e.target.dataset.preset); };
+  $("tile-form").onsubmit = e => {
+    e.preventDefault();
+    $("sheet").close();
+    printerAction(serial, key, +$("tile-value").value);
+  };
+}
+const isFree = s => ["idle", "finish", "failed"].includes(s.print_status);
+function openTray(serial, slot) {
+  const s = liveStatus[serial], tray = s.trays.find(x => String(x.slot) === slot), external = slot === "external";
+  const free = isFree(s), change = free || s.print_status === "pause";
+  const button = (action, label, on, style = "secondary") => `<button type="button" class="${style}" data-do="${action}" ${on ? "" : "disabled"}>${t(label)}</button>`;
+  openSheet(trayLabel(tray), `<div class="tray-info">${spool(tray)}<div><b>${esc(tray.empty ? t("empty") : tray.type || "?")}</b>
+      <span class="muted">${esc(tray.name)}</span>${tray.remain == null ? "" : `<span class="muted">${tray.remain} %</span>`}</div></div>
+    <div class="pc-actions">${button("load", "Load", change && (external || !tray.empty), "")}${button("unload", "Unload", change)}
+      ${external ? button("load_done", "Filament is loaded", true) + button("load_retry", "Try loading again", true) : button("rfid", "Read RFID", free && !tray.empty)}</div>
+    <form id="tray-form"><h3>${t("Set filament")}</h3><div class="tray-set"><select id="tray-vendor" aria-label="${t("Manufacturer")}"></select>
+      <select id="tray-type" aria-label="${t("Filament")}"></select>
+      <input id="tray-color" type="color" value="${/^#[0-9a-f]{6}/i.test(tray.color) ? tray.color.slice(0, 7).toLowerCase() : "#ffffff"}" aria-label="${t("Color")}">
+      <button class="secondary" ${free ? "" : "disabled"}>${t("Apply")}</button></div></form>
+    ${free ? "" : `<p class="muted">${t("Some functions are locked while a print is running.")}</p>`}`);
+  const send = async (action, value) => { await printerAction(serial, action, { slot: tray.slot, ...value }); trayCache = {}; if (!$("sheet-error").textContent) $("sheet").close(); };
+  $("sheet-body").onclick = e => { const action = e.target.closest("[data-do]")?.dataset.do; if (action) send(action); };
+  const vendors = $("tray-vendor"), types = $("tray-type");
+  api(`api/filament-types?${new URLSearchParams({ machine: `${printerModel(serial)} 0.4 nozzle` })}`).then(list => {
+    // Unknown id, e.g. an own preset: the generic filament of the same type.
+    const now = list.find(f => f.id === tray.filament_id) || list.find(f => f.vendor === "Generic" && f.type === (tray.type || "PLA")) || list[0];
+    const fillTypes = () => fill(types, list.filter(f => f.vendor === vendors.value).map(f => ({ value: f.id, label: f.name })), now.id);
+    fill(vendors, [...new Set(list.map(f => f.vendor))].sort((a, b) => a.localeCompare(b)), now.vendor);
+    fillTypes();
+    vendors.onchange = fillTypes;
+  }).catch(err => showError(err, "sheet-error"));
+  $("tray-form").onsubmit = e => { e.preventDefault(); if (types.value) send("filament", { id: types.value, color: $("tray-color").value }); };
+}
+function openMove(serial) {
+  const s = liveStatus[serial], free = isFree(s), off = free ? "" : "disabled", offE = free || s.print_status === "pause" ? "" : "disabled";
+  const move = (area, axis, sign, label, sym) => `<button class="secondary" style="grid-area:${area}" data-axis="${axis}" data-sign="${sign}" ${off} aria-label="${label}">${sym}</button>`;
+  openSheet(t("Move axes"), `<div class="segments" id="move-step" role="group" aria-label="${t("Step")}">${[1, 10, 50].map(n =>
+      `<button data-step="${n}" aria-pressed="${n === 10}">${n} mm</button>`).join("")}</div>
+    <div class="jog">${move("yp", "Y", 1, "Y +", "▲")}${move("xm", "X", -1, "X −", "◀")}<button style="grid-area:home" data-home ${off}>${t("Home")}</button>
+      ${move("xp", "X", 1, "X +", "▶")}${move("ym", "Y", -1, "Y −", "▼")}${move("zp", "Z", -1, t("Z up"), "Z ▲")}${move("zm", "Z", 1, t("Z down"), "Z ▼")}</div>
+    <h3>${t("Extruder")}</h3><div class="pc-actions"><button class="secondary" data-extrude ${offE}>${t("Extrude")} 10 mm</button>
+      <button class="secondary" data-retract ${offE}>${t("Retract")} 10 mm</button></div>
+    <p class="muted">${t(free ? "Home the axes first. Extruding needs a hot nozzle (170 °C)." : "Some functions are locked while a print is running.")}</p>`);
+  let step = 10;
+  $("sheet-body").onclick = e => {
+    const d = e.target.closest("button")?.dataset;
+    if (!d) return;
+    if (d.step) {
+      step = +d.step;
+      $("move-step").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.step === d.step));
+    } else if ("home" in d) printerAction(serial, "home");
+    else if (d.axis) printerAction(serial, "move", { axis: d.axis, distance: step * d.sign });
+    else printerAction(serial, "extrude", { retract: "retract" in d });
+  };
+}
+function openSkip(serial) {
+  openSheet(t("Skip objects"), `<form id="skip-form"><p class="muted">${t("Chosen objects are not printed any further. This cannot be undone.")}</p>
+    <div class="objects">${liveStatus[serial].objects.map(o => `<label><input type="checkbox" value="${esc(o.id)}" ${o.skipped ? "checked disabled" : ""}> ${esc(o.name)}</label>`).join("")}</div>
+    <button class="danger">${t("Skip")}</button></form>`);
+  $("skip-form").onsubmit = async e => {
+    e.preventDefault();
+    const objects = [...$("skip-form").querySelectorAll("input:checked:enabled")].map(i => i.value);
+    if (!objects.length) return;
+    await printerAction(serial, "skip", { objects });
+    if (!$("sheet-error").textContent) $("sheet").close();
+  };
+}
+function openDetails(serial) {
+  const s = liveStatus[serial], unit = (value, u) => value == null ? null : `${esc(value)} ${u}`;
+  const group = (title, rows) => {
+    const shown = rows.filter(([, value]) => value);
+    return shown.length ? `<h3>${t(title)}</h3><dl>${shown.map(([label, value]) => `<div><dt>${t(label)}</dt><dd>${value}</dd></div>`).join("")}</dl>` : "";
+  };
+  openSheet(t("Printer details"), group("Equipment", [["Nozzle diameter", unit(s.nozzle_diameter, "mm")], ["Nozzle type", readable(s.nozzle_type)],
+    ["Bed type", readable(s.print_bed_type)], ["SD card", readable(s.sdcard_status)], ["Heatbreak fan", unit(s.heatbreak_fan_speed, "%")],
+    ["Total usage", s.total_usage_hours == null ? null : `${Math.round(s.total_usage_hours)} h`]]) +
+    group("Last print", [["File", s.gcode_file && esc(s.gcode_file)], ["Weight", unit(s.print_weight, "g")], ["Print length", unit(s.print_length, "m")]]) +
+    group("Network", [["IP address", s.ip_address && esc(s.ip_address)], ["Wi-Fi signal", unit(s.wifi_signal, "dBm")], ["Serial number", esc(serial)]]) +
+    `<button class="secondary wide" data-refresh>${t("Refresh printer data")}</button>`);
+  $("sheet-body").onclick = e => { if ("refresh" in e.target.dataset) printerAction(serial, "refresh"); };
+}
+$("sheet-close").onclick = () => $("sheet").close();
+$("sheet").onclick = e => { if (e.target === $("sheet")) $("sheet").close(); };
+
 async function loadPipeline() {
   const queues = await api("api/pipeline");
   const waiting = queues.reduce((n, q) => n + q.items.length, 0);
@@ -421,9 +693,7 @@ async function loadPipeline() {
     return { ...status, trays: list };
   }));
   const none = `<section>${t("No printer found in the Bambu Lab integration.")}</section>`;
-  render($("printers"), queues.map((q, n) => `<section>${printerHead(q, live[n])}` +
-    (isActive(live[n]) ? `<div class="now"><b>${esc(q.current?.name || live[n].subtask_name || "")}</b>${progress(live[n])}</div>` : "") +
-    `${ams(live[n].trays)}</section>`).join("") || none);
+  renderPrinters(queues, live);
   const item = (q, i, action) => `<div class="item">${i.image ? thumb(`api/pipeline/${q.serial}/${i.id}/image`) : ""}<div><b>${esc(i.name)}</b>` +
     facts(t("plate {n}", { n: i.plate }), t("{n} object(s)", { n: i.objects }), fmtTime(i.prediction_s), `${i.weight_g} g`) +
     `<a href="#pipeline" data-gcode="${esc(JSON.stringify({ title: i.name, plates: [{ plate: i.plate, filaments: i.filaments || [],
@@ -584,6 +854,98 @@ async function loadFilaments() {
 }
 $("spool-btn").onclick = loadFilaments;
 
+// --- stored files ---
+
+function fmtSize(bytes) { return bytes < 1e6 ? `${Math.ceil(bytes / 1e3)} KB` : `${(bytes / 1e6).toLocaleString(LANG, { maximumFractionDigits: 1 })} MB`; }
+function fileName(name) { return name.replace(/(\.gcode)?\.3mf$|\.gcode$/i, ""); }
+let storedFiles = {};
+async function openFile(serial, source, file) {
+  openSheet(fileName(file.name), `<p class="muted">${t(source === "printer" ? "Loading from the printer…" : "Loading…")}</p><progress></progress>`);
+  const body = $("sheet-body"), bar = body.querySelector("progress"), gone = () => !bar.isConnected || !$("sheet").open;
+  try {
+    const info = await api(`api/printers/${serial}/files/open`, { json: { source, path: file.path, size: file.size } });
+    if (gone()) return;
+    const slice = () => { $("sheet").close(); showError(""); openTab("print"); $("printer").value = serial; selectMachine(); showModel(info); $("model-info").scrollIntoView(); };
+    if (!info.sliced.length) {
+      if (!info.model_plates.length) throw new Error("the file has neither G-code nor a model");
+      return slice();
+    }
+    const { trays, suggestion } = await api(`api/mapping?${new URLSearchParams({ file_id: info.file_id, printer: serial })}`);
+    if (gone()) return;
+    showFile(serial, info, trays, suggestion, slice);
+  } catch (err) { if (!gone()) { body.innerHTML = ""; showError(err, "sheet-error"); } }
+}
+function showFile(serial, info, trays, map, slice) {
+  const other = info.printer_model && info.printer_model !== printerModel(serial);
+  const used = [...new Map(info.sliced.flatMap(p => p.filaments).map(f => [f.id, f])).values()].sort((a, b) => a.id - b.id);
+  $("sheet-body").innerHTML = `<form id="file-form">
+    ${info.sliced.map((p, i) => `<label class="file-plate"><img alt="" src="api/files/${info.file_id}/image?plate=${p.plate}" onerror="this.remove()">
+      <span>${info.sliced.length > 1 ? `<input type="checkbox" name="plate" value="${p.plate}" ${i ? "" : "checked"}> <b>${t("Plate")} ${p.plate}</b>` : ""}
+      ${facts(fmtTime(p.prediction_s), `${p.weight_g} g`, t("{n} object(s)", { n: p.objects }))}<span class="muted">${esc(info.machine)}</span></span></label>`).join("")}
+    ${other ? `<p class="warn">${t("⚠ Sliced for {model}, not for this printer.", { model: esc(info.printer_model) })}</p>` : ""}
+    ${used.map(f => `<div role="radiogroup" aria-label="${t("Filament {n}", { n: f.id })}">${swatch(f.color)} <b>${t("Filament {n}", { n: f.id })}</b> ${esc(f.type)}
+      <div class="trays">${trays.map((tray, k) => `<label class="chip" title="${esc(tray.name)}"><input type="radio" name="tray-${f.id}" value="${k}"
+        ${map[f.id - 1] === tray.slot ? "checked" : ""} ${tray.empty ? "disabled" : ""}>${trayInfo(tray)}</label>`).join("")}</div><p class="warn" id="tray-warn-${f.id}"></p></div>`).join("")}
+    <details><summary>${t("Print options")}</summary><div class="checks">${OPTIONS.map(k => `<label><input type="checkbox" name="${k}" ${$(`opt-${k}`).checked ? "checked" : ""}>
+      ${esc($(`opt-${k}`).parentElement.textContent.trim())}</label>`).join("")}</div></details>
+    <button data-mode="queue">${t("Add to pipeline")}</button>
+    <button data-mode="now" class="secondary">${t("Print now (plate is empty)")}</button>
+    ${info.model_plates.length ? `<button type="button" class="secondary" data-slice>${t("Slice again with other settings")}</button>`
+      : `<p class="muted">${t("Contains only G-code, so it cannot be sliced again.")}</p>`}</form>`;
+  const form = $("file-form"), chosen = f => trays[form.querySelector(`[name="tray-${f.id}"]:checked`)?.value];
+  form.onchange = () => used.forEach(f => {
+    const tray = chosen(f);
+    $(`tray-warn-${f.id}`).textContent = tray?.type && f.type && tray.type.toUpperCase() !== f.type.toUpperCase()
+      ? t("⚠ Filament {n} is {type}, but {tray} holds {other}.", { n: f.id, type: f.type, tray: trayLabel(tray), other: tray.type }) : "";
+  });
+  form.onchange();
+  form.querySelector("[data-slice]")?.addEventListener("click", slice);
+  form.onsubmit = async e => {
+    e.preventDefault();
+    if (other && !confirm(`${t("⚠ Sliced for {model}, not for this printer.", { model: info.printer_model })}\n\n${t("Start anyway?")}`)) return;
+    const mapping = [];
+    for (let i = 0; i < Math.max(0, ...used.map(f => f.id)); i++) mapping[i] = null;
+    used.forEach(f => { mapping[f.id - 1] = chosen(f)?.slot ?? null; });
+    const buttons = form.querySelectorAll("button");
+    showError("", "sheet-error");
+    buttons.forEach(b => { b.disabled = true; });
+    try {
+      await api(`api/files/${info.file_id}/print`, { json: {
+        printer: serial, print: e.submitter.dataset.mode, mapping,
+        plates: info.sliced.length > 1 ? [...form.querySelectorAll("[name=plate]:checked")].map(p => +p.value) : [info.sliced[0].plate],
+        options: Object.fromEntries(OPTIONS.map(k => [k, form.elements[k].checked])),
+      } });
+      $("sheet").close();
+      openTab("pipeline");
+    } catch (err) { showError(err, "sheet-error"); }
+    buttons.forEach(b => { b.disabled = false; });
+  };
+}
+$("file-lists").onclick = e => {
+  const key = e.target.closest("[data-file]")?.dataset.file;
+  if (key) openFile(...storedFiles[key]);
+};
+function loadFiles() {
+  storedFiles = {};
+  const lists = (meta.printers || []).flatMap(p => [["printer", "On the printer (SD card)"], ["cache", "In Home Assistant"]].map(([source, title]) => ({ p, source, title })));
+  $("file-lists").innerHTML = lists.map(l => `<section><details ${localStorage.getItem(`filesClosed-${l.p.serial}-${l.source}`) ? "" : "open"}><summary class="head"><h2>${meta.printers.length > 1 ? `${esc(l.p.name)}: ` : ""}${t(l.title)}</h2>
+    <span class="muted"></span></summary><div class="files muted">${t("Loading…")}</div></details></section>`).join("");
+  lists.forEach(async ({ p, source }, n) => {
+    const section = $("file-lists").children[n], body = section.querySelector(".files"), key = `filesClosed-${p.serial}-${source}`;
+    section.querySelector("details").ontoggle = e => e.target.open ? localStorage.removeItem(key) : localStorage.setItem(key, 1);
+    try {
+      const files = await api(`api/printers/${p.serial}/files?source=${source}`);
+      section.querySelector(".head span").textContent = files.length ? `${t("{n} file(s)", { n: files.length })} · ${fmtSize(files.reduce((sum, f) => sum + f.size, 0))}` : "";
+      body.classList.toggle("muted", !files.length);
+      files.forEach((f, i) => { storedFiles[`${n}-${i}`] = [p.serial, source, f]; });
+      body.innerHTML = files.map((f, i) => `<div class="item">${f.image ? thumb(`api/printers/${p.serial}/files/image?path=${encodeURIComponent(f.image)}`)
+        : `<span class="thumb file-icon">${/\.(avi|mp4)$/i.test(f.name) ? ICONS.camera : ICONS.file}</span>`}<div><b>${esc(fileName(f.name))}</b>` +
+        facts(/\.(avi|mp4)$/i.test(f.name) ? t("Timelapse") : /\.gcode$/i.test(f.name) ? "G-code" : t("Print file"), fmtSize(f.size), new Date(f.modified * 1000).toLocaleDateString(LANG)) + `</div>${/\.3mf$/i.test(f.name) ? `<button class="secondary" data-file="${n}-${i}">${t("Print")}</button>` : ""}</div>`).join("") || t("No files.");
+    } catch (err) { body.className = "files err"; body.textContent = tr(err.message); }
+  });
+}
+$("files-btn").onclick = loadFiles;
+
 // --- MakerWorld ---
 
 let mwOffset = 0, mwFavorites = false;
@@ -631,4 +993,4 @@ $("mw-more").onclick = () => mwSearch(true);
 
 openTab(location.hash.slice(1));
 loadMeta().catch(showError);
-setInterval(poll, 3000);
+setInterval(() => { if (!document.hidden) poll(); }, 3000);

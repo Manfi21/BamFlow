@@ -400,6 +400,8 @@ class App:
             shutil.copyfile(earlier, job["output"])
             if (earlier.parent / "slicer.log").exists():
                 shutil.copyfile(earlier.parent / "slicer.log", own / "slicer.log")
+            else:
+                (own / "slicer.log").write_text(f"{job['file']}\nprinted without slicing\n")
         self.save_job(job)
         old = sorted(self.jobs.values(), key=lambda j: j["created"])[:-self.keep_jobs]
         self.delete_jobs([j["id"] for j in old if j["state"] in ("done", "error")])
@@ -526,6 +528,13 @@ async def presets(request):
     if ptype not in CLOUD_TYPES.values():
         raise ValueError("invalid preset type")
     return web.json_response(await app.preset_refs(ptype, request.query.get("machine") or None))
+
+
+@routes.get("/api/filament-types")
+async def filament_types(request):
+    """Filaments a tray can be set to: those for the machine preset, all if it is unknown."""
+    profiles = request.app[APP].profiles
+    return web.json_response(list((profiles.filaments(request.query.get("machine")) or profiles.filaments()).values()))
 
 
 @routes.get("/api/tweaks")
@@ -753,6 +762,28 @@ async def create_job(request):
     return web.json_response(job)
 
 
+@routes.post("/api/files/{id}/print")
+async def print_file(request):
+    """Print the plates of a file that is already sliced."""
+    app: App = request.app[APP]
+    body = await request.json()
+    source = _upload_path(request.match_info["id"])
+    info = await asyncio.to_thread(_stored_info, source)
+    plates = [p for p in info["sliced"] if p["plate"] in body["plates"]]
+    if not plates:
+        raise ValueError("no sliced plate chosen")
+    mapping = body.get("mapping") or []
+    for p in plates:
+        ha.ams_arguments(mapping, [f["id"] for f in p["filaments"]])
+    return web.json_response(app.add_job({
+        "file_id": request.match_info["id"], "source": str(source), "output": str(source), "file": source.name,
+        "printer": ha.printer(body["printer"])["serial"], "machine": info["machine"], "plate": plates[0]["plate"], "copies": 1,
+        "print": _print_mode(body) or "queue", "mapping": mapping, "options": body.get("options") or {},
+        "report": {"prediction_s": sum(p["prediction_s"] for p in plates), "weight_g": round(sum(p["weight_g"] for p in plates), 2),
+                   "plates": plates},
+    }))
+
+
 @routes.get("/api/jobs")
 async def list_jobs(request):
     app: App = request.app[APP]
@@ -827,6 +858,62 @@ async def printer_status(request):
 @routes.get("/api/printers/{serial}/trays")
 async def printer_trays(request):
     return web.json_response(await ha.trays(request.match_info["serial"]))
+
+
+@routes.get("/api/printers/{serial}/image")
+async def printer_image(request):
+    data = await ha.camera_image(request.match_info["serial"], live=request.query.get("live") == "1")
+    if data is None:
+        raise web.HTTPNotFound()
+    return web.Response(body=data, content_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@routes.get("/api/printers/{serial}/files")
+async def printer_files(request):
+    """Stored files: source=printer reads the SD card, otherwise the media cache in Home Assistant."""
+    read = ha.printer_files if request.query.get("source") == "printer" else ha.cached_files
+    return web.json_response(await asyncio.to_thread(read, request.match_info["serial"]))
+
+
+@routes.post("/api/printers/{serial}/files/open")
+async def open_printer_file(request):
+    """Copy a stored 3MF to the models: to print it again or to slice it."""
+    body = await request.json()
+    name = re.sub(r"(_[0-9a-f]{6})?(\.gcode)?\.3mf$", "", Path(body["path"]).name.removeprefix(f"{body['size']}-"), flags=re.I)
+    file_id, directory = _new_upload_dir(request.app[APP])
+    path = directory / f"{_safe(name)}.3mf"
+    try:
+        await asyncio.to_thread(ha.fetch_file, request.match_info["serial"], body["source"], body["path"], int(body["size"]), path)
+        info = await asyncio.to_thread(_stored_info, path)
+    except BaseException:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+    return web.json_response(dict(info, file_id=file_id, file=path.name))
+
+
+def _stored_info(path: Path) -> dict:
+    try:
+        return slicer.stored_info(path)
+    except Exception as err:
+        raise ValueError(f"cannot read {path.name}: {err}")
+
+
+@routes.get("/api/printers/{serial}/files/image")
+async def printer_file_image(request):
+    path = ha.cached_image(request.match_info["serial"], request.query["path"])
+    if path is None:
+        raise web.HTTPNotFound()
+    return web.FileResponse(path)
+
+
+@routes.post("/api/printers/{serial}/control")
+async def printer_control(request):
+    body = await request.json() if request.can_read_body else {}
+    value = body.get("value")
+    if body.get("action") == "filament" and isinstance(value, dict):
+        value["filament"] = request.app[APP].profiles.filaments().get(value.get("id"))
+    await ha.control(request.match_info["serial"], body.get("action", ""), value)
+    return web.json_response({"status": "ok"})
 
 
 @routes.post("/api/pipeline/{serial}/release")

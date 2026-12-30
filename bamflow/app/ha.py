@@ -13,6 +13,7 @@ import socket
 import ssl
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import aiohttp
@@ -22,6 +23,7 @@ from .ha_api import DOMAIN, find_printer_devices, get_devices, get_entities, _su
 STORAGE = Path(os.environ.get("HA_STORAGE", "/homeassistant/.storage"))
 CACHE_ROOT = Path(os.environ.get("HA_CACHE_ROOT", "/media/ha-bambulab"))  # ha-bambulab file cache (v3.x): <media>/ha-bambulab/<serial>/prints
 EXTERNAL = "external"
+FTPS_PORT = 990
 FTPS_CERT_DIR = Path(os.environ.get("BAMBU_DATA", "/data")) / "ftps_certs"
 log = logging.getLogger(__name__)
 
@@ -31,23 +33,23 @@ def _cert_fingerprint(der_cert: bytes) -> str:
     return hashlib.sha256(der_cert).hexdigest()
 
 
-def _load_trusted_fingerprint(host: str) -> str | None:
-    """Load stored fingerprint for a host, if any."""
+def _load_trusted_fingerprint(serial: str) -> str | None:
+    """Load stored fingerprint for a printer, if any."""
     FTPS_CERT_DIR.mkdir(parents=True, exist_ok=True)
-    path = FTPS_CERT_DIR / f"{host}.sha256"
+    path = FTPS_CERT_DIR / f"{serial}.sha256"
     if path.exists():
         return path.read_text().strip()
     return None
 
 
-def _save_trusted_fingerprint(host: str, fingerprint: str) -> None:
-    """Save fingerprint for a host (TOFU)."""
+def _save_trusted_fingerprint(serial: str, fingerprint: str) -> None:
+    """Save fingerprint for a printer (TOFU)."""
     FTPS_CERT_DIR.mkdir(parents=True, exist_ok=True)
-    path = FTPS_CERT_DIR / f"{host}.sha256"
+    path = FTPS_CERT_DIR / f"{serial}.sha256"
     path.write_text(fingerprint)
 
 
-def _verify_tls_connection(ftp: ftplib.FTP_TLS, host: str) -> None:
+def _verify_tls_connection(ftp: ftplib.FTP_TLS, serial: str) -> None:
     """Verify TLS connection using TOFU: trust on first use, then enforce same cert."""
     sock = ftp.sock
     if not isinstance(sock, ssl.SSLSocket):
@@ -56,13 +58,13 @@ def _verify_tls_connection(ftp: ftplib.FTP_TLS, host: str) -> None:
     if not der_cert:
         raise PrinterError("No peer certificate in FTPS connection")
     fingerprint = _cert_fingerprint(der_cert)
-    trusted = _load_trusted_fingerprint(host)
+    trusted = _load_trusted_fingerprint(serial)
     if trusted is None:
         # First connection: trust and store
-        _save_trusted_fingerprint(host, fingerprint)
-        log.info("FTPS TOFU: trusted certificate for %s (fingerprint %s...)", host, fingerprint[:16])
+        _save_trusted_fingerprint(serial, fingerprint)
+        log.info("FTPS TOFU: trusted certificate for %s (fingerprint %s...)", serial, fingerprint[:16])
     elif trusted != fingerprint:
-        raise PrinterError(f"FTPS certificate mismatch for {host}: expected {trusted[:16]}..., got {fingerprint[:16]}... (MitM?)")
+        raise PrinterError(f"FTPS certificate mismatch for {serial}: expected {trusted[:16]}..., got {fingerprint[:16]}... (MitM?)")
     # else: matches, OK
 
 
@@ -142,6 +144,8 @@ async def trays(serial: str) -> list[dict]:
             remain = attrs.get("remain")
             result.append({
                 "slot": slot,
+                "entity_id": e["entity_id"],
+                "device_id": e["device_id"],
                 "label": "External" if slot == EXTERNAL else _slot_label(slot),
                 "type": attrs.get("type", ""),
                 "color": (attrs.get("color") or "")[:7],
@@ -155,13 +159,30 @@ async def trays(serial: str) -> list[dict]:
     return sorted(result, key=lambda t: (t["slot"] == EXTERNAL, t["slot"] if t["slot"] != EXTERNAL else 0))
 
 
-async def _sensors(serial: str, keys: tuple) -> dict[str, dict]:
-    """HA states of ha-bambulab printer sensors by key; missing or disabled sensors are left out."""
+async def _entity(serial: str, key: str, domain: str | None = None) -> str | None:
+    """Entity id of an ha-bambulab entity by unique_id <serial>_<key>, optionally restricted to a domain."""
+    uid = f"{serial}_{key}"
+    return next((e["entity_id"] for e in await get_entities()
+                 if e.get("platform") == DOMAIN and e["unique_id"] == uid and not e.get("disabled_by")
+                 and (domain is None or e["entity_id"].startswith(f"{domain}."))), None)
+
+
+async def _sensors(serial: str, keys: tuple, domains: dict[str, str] | None = None) -> dict[str, dict]:
+    """HA states of ha-bambulab printer entities by key; missing or disabled entities are left out."""
     wanted = {f"{serial}_{key}": key for key in keys}
     entities_all = await get_entities()
-    entities = {wanted[e["unique_id"]]: e["entity_id"] for e in entities_all
-                if e.get("platform") == DOMAIN and e["unique_id"] in wanted and not e.get("disabled_by")
-                and not e["entity_id"].startswith("switch.")}  # the camera switch has the unique_id of the camera
+    entities = {}
+    for e in entities_all:
+        if e.get("platform") != DOMAIN or e["unique_id"] not in wanted or e.get("disabled_by"):
+            continue
+        key = wanted[e["unique_id"]]
+        domain = (domains or {}).get(key)
+        # The camera switch shares the camera's unique_id; without an explicit domain, prefer the sensor/camera entity.
+        if domain is None and e["entity_id"].startswith("switch."):
+            continue
+        if domain and not e["entity_id"].startswith(f"{domain}."):
+            continue
+        entities[key] = e["entity_id"]
 
     async def read(s, entity_id):
         async with s.get(f"{_supervisor_url()}/core/api/states/{entity_id}") as r:
@@ -243,13 +264,51 @@ async def control_locked(serial: str) -> bool:
     return _locked(await _sensors(serial, LOCK_SENSORS))
 
 
+STATUS_KEYS = ("print_status", "print_progress", "remaining_time", "current_layer", "total_layers", "subtask_name",
+               "nozzle_temp", "target_nozzle_temp", "bed_temp", "target_bed_temp", "gcode_file", "print_weight",
+               "print_length", "end_time", "wifi_signal", "hms", "print_error", "stage",
+               "nozzle_diameter", "nozzle_type", "print_bed_type", "speed_profile", "sdcard_status",
+               "total_usage_hours", "aux_fan_speed", "cooling_fan_speed", "chamber_fan_speed", "heatbreak_fan_speed",
+               "ip_address")
+
+
+async def ams_climate(serial: str) -> list[dict]:
+    """Humidity and temperature of the AMS units, labeled as in trays()."""
+    devices = await get_devices()
+    root = next((d for d in devices if [DOMAIN, serial] in d.get("identifiers", [])), None)
+    units = {d["id"]: int(m[1]) for d in devices if root and d.get("via_device_id") == root["id"]
+             and (m := re.search(r"_AMS_(\d+)$", d.get("name") or ""))}
+    found = [(units[e["device_id"]], m[1], e["entity_id"]) for e in await get_entities()
+             if e.get("platform") == DOMAIN and e.get("device_id") in units and not e.get("disabled_by")
+             and (m := re.search(r"_AMS_.+_(humidity|temperature)$", e["unique_id"]))]
+    result: dict[int, dict] = {}
+
+    async def read(s, entity_id):
+        async with s.get(f"{_supervisor_url()}/core/api/states/{entity_id}") as r:
+            return (await r.json())["state"] if r.status == 200 else None
+
+    async with aiohttp.ClientSession(headers=_headers(), timeout=aiohttp.ClientTimeout(total=20)) as s:
+        states = await asyncio.gather(*(read(s, entity_id) for _, _, entity_id in found))
+        for (n, key, _), state in zip(found, states):
+            unit = result.setdefault(n, {"label": f"AMS HT {n - 127}" if n >= 128 else f"AMS {n}"})
+            with contextlib.suppress(TypeError, ValueError):  # unknown, unavailable
+                unit[key] = float(state)
+    return [result[n] for n in sorted(result)]
+
+
 async def live_status(serial: str) -> dict:
-    """Values for the status card; None where HA has no value."""
-    keys = ("print_status", "print_progress", "remaining_time", "current_layer", "total_layers", "subtask_name",
-            "nozzle_temp", "bed_temp")
-    sensors = await _sensors(serial, keys + LOCK_SENSORS)
-    result: dict = {"locked": _locked(sensors)}
-    for key in keys:
+    """Values for the printer card; None where HA has no value."""
+    sensors = await _sensors(serial, STATUS_KEYS + LOCK_SENSORS + ("camera", "chamber_light", "Speed", "printable_objects", "skipped_objects"),
+                             {"camera": "switch", "chamber_light": "light", "Speed": "select"})
+    objects, skipped = (sensors.get(k, {}).get("attributes", {}).get("objects") or {} for k in ("printable_objects", "skipped_objects"))
+    result: dict = {"locked": _locked(sensors),
+                    "objects": [{"id": str(i), "name": name, "skipped": str(i) in map(str, skipped)} for i, name in objects.items()],
+                    "camera_on": sensors.get("camera", {}).get("state") == "on",
+                    "light_on": sensors.get("chamber_light", {}).get("state") == "on",
+                    "ams": await ams_climate(serial),
+                    "speed": None if (speed := sensors.get("Speed", {}).get("state")) in ("unknown", "unavailable") else speed,
+                    "speed_options": sensors.get("Speed", {}).get("attributes", {}).get("options") or []}
+    for key in STATUS_KEYS:
         state = sensors.get(key, {}).get("state")
         result[key] = None if state in (None, "unknown", "unavailable", "") else state
     # Compute remaining_s from remaining_time if available
@@ -265,6 +324,117 @@ async def live_status(serial: str) -> dict:
         result["remaining_s"] = None
     del result["remaining_time"]
     return result
+
+
+async def camera_image(serial: str, live: bool = False) -> bytes | None:
+    """Picture of the live camera or the cover image, proxied through HA (None if unavailable)."""
+    domain, key = ("camera", "camera") if live else ("image", "cover_image")
+    if not (entity := await _entity(serial, key, domain)):
+        return None
+    try:
+        async with aiohttp.ClientSession(headers=_headers(), timeout=aiohttp.ClientTimeout(total=15)) as s:
+            async with s.get(f"{_supervisor_url()}/core/api/{domain}_proxy/{entity}") as r:
+                return await r.read() or None if r.status == 200 else None
+    except (OSError, aiohttp.ClientError):
+        return None
+
+
+# action -> (domain, unique_id key, service, payload field)
+CONTROL_ACTIONS = {
+    "pause": ("button", "pause", "press", None),
+    "refresh": ("button", "refresh", "press", None),
+    "resume": ("button", "resume", "press", None),
+    "stop": ("button", "stop", "press", None),
+    "light_on": ("light", "chamber_light", "turn_on", None),
+    "light_off": ("light", "chamber_light", "turn_off", None),
+    "camera_on": ("switch", "camera", "turn_on", None),
+    "camera_off": ("switch", "camera", "turn_off", None),
+    "nozzle_temp": ("number", "target_nozzle_temperature", "set_value", "value"),
+    "bed_temp": ("number", "target_bed_temperature", "set_value", "value"),
+    "speed": ("select", "Speed", "select_option", "option"),
+    "cooling_fan": ("fan", "cooling_fan", "set_percentage", "percentage"),
+    "aux_fan": ("fan", "aux_fan", "set_percentage", "percentage"),
+    "chamber_fan": ("fan", "chamber_fan", "set_percentage", "percentage"),
+}
+
+
+FREE = ("idle", "finish", "failed")
+# action -> printer states in which it is allowed: moving the head or the filament would ruin a running print
+TOOLS = {
+    "home": FREE, "move": FREE, "rfid": FREE, "filament": FREE,
+    "extrude": (*FREE, "pause"), "load": (*FREE, "pause"), "unload": (*FREE, "pause"),
+    "load_done": (*FREE, "pause", "running", "prepare"), "load_retry": (*FREE, "pause", "running", "prepare"),
+    "skip": ("running", "pause"),
+}
+MIN_EXTRUDE_C = 170  # as ha-bambulab, which only logs the refusal
+
+
+async def _tool(serial: str, action: str, value: dict) -> None:
+    """Services of ha-bambulab for axes, filament and objects."""
+    p = printer(serial)
+    if (status := await print_status(serial)) not in TOOLS[action]:
+        raise PrinterError(f"{p['name']} is not ready (status: {status})")
+    target = {"device_id": p["device_id"]}
+    if action in ("load", "unload", "rfid", "filament"):
+        tray = next((t for t in await trays(serial) if t["slot"] == value.get("slot")), None)
+        if tray is None:
+            raise PrinterError("tray not found")
+        target = {"device_id": tray["device_id"]} if action == "unload" else {"entity_id": tray["entity_id"]}
+    if action == "home":
+        service, data = "move_axis", {"axis": "Home"}
+    elif action == "move":
+        axis, distance = value.get("axis"), int(str(value.get("distance")))
+        if axis not in ("X", "Y", "Z") or not 1 <= abs(distance) <= 100:
+            raise PrinterError("invalid move")
+        service, data = "move_axis", {"axis": axis, "distance": distance}
+    elif action == "extrude":
+        nozzle = (await _sensors(serial, ("nozzle_temp",))).get("nozzle_temp", {}).get("state")
+        with contextlib.suppress(TypeError, ValueError):  # unknown: ha-bambulab checks it too
+            if float(nozzle) < MIN_EXTRUDE_C:
+                raise PrinterError(f"the nozzle needs at least {MIN_EXTRUDE_C} °C")
+        service, data = "extrude_retract", {"type": "Retract" if value.get("retract") else "Extrude"}
+    elif action == "filament":
+        filament, color = value.get("filament"), str(value.get("color"))  # filament: entry of Profiles.filaments
+        if not filament or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            raise PrinterError("invalid filament")
+        service, data = "set_filament", {"tray_info_idx": filament["id"], "tray_type": filament["type"], "tray_color": color[1:].upper() + "FF",
+                                         "nozzle_temp_min": filament["low"], "nozzle_temp_max": filament["high"]}
+    elif action == "skip":
+        ids = [str(i) for i in value.get("objects") or []]
+        if not ids or not all(i.isdecimal() for i in ids):
+            raise PrinterError("no objects chosen")
+        service, data = "skip_objects", {"objects": ",".join(ids)}
+    else:
+        service, data = {"load": "load_filament", "unload": "unload_filament", "rfid": "read_rfid",
+                         "load_done": "done_load_filament", "load_retry": "retry_load_filament"}[action], {}
+    await _call_service(DOMAIN, service, target | data)
+
+
+async def _call_service(domain: str, service: str, body: dict) -> None:
+    async with aiohttp.ClientSession(headers=_headers(), timeout=aiohttp.ClientTimeout(total=20)) as s:
+        # HA refuses services that always answer without this parameter.
+        query = "?return_response" if service == "extrude_retract" else ""
+        async with s.post(f"{_supervisor_url()}/core/api/services/{domain}/{service}{query}", json=body) as r:
+            if r.status != 200:
+                raise PrinterError(f"{service} failed: HTTP {r.status} {(await r.text())[:200]}")
+
+
+async def control(serial: str, action: str, value=None) -> None:
+    """Control a printer through the entities and services of ha-bambulab."""
+    if action in TOOLS:
+        return await _tool(serial, action, value if isinstance(value, dict) else {})
+    if action not in CONTROL_ACTIONS:
+        raise PrinterError(f"unknown printer action: {action}")
+    domain, key, service, field = CONTROL_ACTIONS[action]
+    entity = await _entity(serial, key, domain)
+    if not entity:
+        raise PrinterError(f"{action} entity of {serial} not found or disabled")
+    body = {"entity_id": entity}
+    if field:
+        if value is None or value == "":
+            raise PrinterError(f"{action} needs a value")
+        body[field] = value
+    await _call_service(domain, service, body)
 
 
 def _slot(unique_id: str, device: dict) -> int | str | None:
@@ -380,9 +550,7 @@ async def upload(p: dict, local: Path, name: str, on_progress: Callable[[int], N
             watch.cancel()
         cache_file.unlink(missing_ok=True)
         log.warning("upload via ha-bambulab failed (%s), trying FTPS", reason)
-    if not p["host"] or not p["access_code"]:
-        raise PrinterError("no printer host/access code in ha-bambulab for FTPS upload")
-    await asyncio.to_thread(ftps_upload, p["host"], p["access_code"], local, name, on_progress)
+    await asyncio.to_thread(ftps_upload, p, local, name, on_progress)
     return "ftps"
 
 
@@ -449,6 +617,8 @@ class _ImplicitFTPS(ftplib.FTP_TLS):
         with self.transfercmd(cmd, rest) as conn:
             while buf := fp.read(blocksize):
                 conn.sendall(buf)
+                if callback:
+                    callback(buf)
             # close_notify is required by strict servers, but the printer may never answer it: bounded wait.
             conn.settimeout(5)
             try:
@@ -457,23 +627,132 @@ class _ImplicitFTPS(ftplib.FTP_TLS):
                 pass
         return self.voidresp()
 
+    def retrieve(self, path: str, file) -> None:
+        """As retrbinary, but without waiting for the TLS close of the printer."""
+        self.voidcmd("TYPE I")
+        with self.transfercmd(f"RETR {path}") as conn:
+            while data := conn.recv(65536):
+                file.write(data)
+        self.voidresp()
 
-def ftps_upload(host: str, access_code: str, local: Path, name: str, on_progress: Callable[[int], None]) -> None:
+    def list(self, folder: str) -> list[str]:
+        """As retrlines, but without waiting for the TLS close of the printer."""
+        self.sendcmd("TYPE A")
+        with self.transfercmd(f"LIST {folder}") as conn, conn.makefile("r", encoding="utf-8", errors="replace") as f:
+            lines = f.read().splitlines()
+        self.voidresp()
+        return lines
+
+
+@contextlib.contextmanager
+def _ftps(p: dict):
+    """Logged-in FTPS connection to the printer."""
+    if not p["host"] or not p["access_code"]:
+        raise PrinterError("no printer host/access code in ha-bambulab for FTPS")
     ctx = ssl.create_default_context()
-    # TOFU: require valid cert chain (self-signed OK), verify after connect
-    ctx.check_hostname = False  # printer cert CN may not match IP
-    ctx.verify_mode = ssl.CERT_REQUIRED
+    # The printer signs its certificate itself: _verify_tls_connection compares it before the access code is sent.
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
     ftp = _ImplicitFTPS(ctx)
     try:
-        ftp.connect(host, 990, timeout=30)
-        _verify_tls_connection(ftp, host)
-        ftp.login("bblp", access_code)
+        ftp.connect(p["host"], FTPS_PORT, timeout=30)
+        _verify_tls_connection(ftp, p["serial"])
+        ftp.login("bblp", p["access_code"])
         ftp.prot_p()
-        with local.open("rb") as f:
-            size = local.stat().st_size
-            ftp.storbinary(f"STOR /{name}", f, callback=lambda _: on_progress(f.tell() * 100 // size))
+        yield ftp
     finally:
         try:
             ftp.quit()
-        except (ftplib.Error, OSError):
+        except (ftplib.Error, OSError, EOFError, AttributeError):  # AttributeError: never connected
             ftp.close()
+
+
+def ftps_upload(p: dict, local: Path, name: str, on_progress: Callable[[int], None]) -> None:
+    with _ftps(p) as ftp, local.open("rb") as f:
+        size = local.stat().st_size
+        ftp.storbinary(f"STOR /{name}", f, callback=lambda _: on_progress(f.tell() * 100 // size))
+
+
+# --- stored files ------------------------------------------------------------------------------------------------
+
+FILE_TYPES = (".3mf", ".gcode", ".avi", ".mp4")
+
+
+def cached_files(serial: str) -> list[dict]:
+    """Prints and timelapses in the media cache of ha-bambulab, newest first; image is the path of the picture."""
+    root = CACHE_ROOT / printer(serial)["serial"]
+    result = []
+    for path in root.rglob("*"):
+        if path.suffix.lower() not in FILE_TYPES or path.name.endswith(".gcode.gcode"):  # G-code unpacked by ha-bambulab
+            continue
+        picture = next((i for i in (path.with_suffix(".png"), path.with_suffix(".jpg")) if i.exists()), None)
+        stat = path.stat()
+        result.append(_file(str(path.relative_to(root)), stat.st_size, stat.st_mtime, str(picture.relative_to(root)) if picture else None))
+    return sorted(result, key=lambda f: -f["modified"])
+
+
+def _file(path: str, size: int, modified: float, image: str | None) -> dict:
+    # ha-bambulab puts the size in front of the name.
+    return {"path": path, "name": Path(path).name.removeprefix(f"{size}-"), "size": size, "modified": modified, "image": image}
+
+
+def cached_image(serial: str, image: str) -> Path | None:
+    root = (CACHE_ROOT / printer(serial)["serial"]).resolve()
+    path = (root / image).resolve()
+    return path if path.is_relative_to(root) and path.suffix in (".png", ".jpg") and path.is_file() else None
+
+
+def printer_files(serial: str) -> list[dict]:
+    """Files on the SD card of the printer, newest first."""
+    images = {(f["name"], f["size"]): f["image"] for f in cached_files(serial)}
+    found, now = [], datetime.now(UTC)
+    try:
+        with _ftps(printer(serial)) as ftp:
+            for folder in ("/", "/cache", "/timelapse"):
+                with contextlib.suppress(ftplib.error_perm):  # no such folder
+                    for name, size, modified in filter(None, (_list_line(line, now) for line in ftp.list(folder))):
+                        found.append(_file(f"{folder.rstrip('/')}/{name}", size, modified, None))
+    except (ftplib.Error, OSError, EOFError) as err:
+        raise PrinterError(f"printer storage not readable: {err or type(err).__name__}") from err
+    # The printer unpacks the G-code of a 3MF as <name>_plate_<n>.gcode: shown only if the 3MF is gone.
+    projects = {re.sub(r"(\.gcode)?\.3mf$", "", Path(f["path"]).name, flags=re.I) for f in found if f["path"].lower().endswith(".3mf")}
+    found = [f for f in found if not (m := re.fullmatch(r"(.+)_plate_\d+\.gcode", Path(f["path"]).name)) or m[1] not in projects]
+    return sorted((dict(f, image=images.get((f["name"], f["size"]))) for f in found if Path(f["name"]).suffix.lower() in FILE_TYPES),
+                  key=lambda f: -f["modified"])
+
+
+def fetch_file(serial: str, source: str, path: str, size: int, target: Path) -> None:
+    """Copy a stored 3MF to target; a file of the printer comes from the media cache if it is there too."""
+    if Path(path).suffix.lower() != ".3mf":
+        raise PrinterError("only 3MF files can be printed")
+    root = (CACHE_ROOT / printer(serial)["serial"]).resolve()
+    if source == "printer":
+        name = _file(path, size, 0, None)["name"]
+        cached = next((f["path"] for f in cached_files(serial) if (f["name"], f["size"]) == (name, size)), None)
+        if cached is None:
+            try:
+                with _ftps(printer(serial)) as ftp, target.open("wb") as f:
+                    ftp.retrieve(path, f)
+            except (ftplib.Error, OSError, EOFError) as err:
+                raise PrinterError(f"printer storage not readable: {err or type(err).__name__}") from err
+            return
+        path = cached
+    local = (root / path).resolve()
+    if not local.is_relative_to(root) or not local.is_file():
+        raise PrinterError("file not found")
+    shutil.copyfile(local, target)
+
+
+def _list_line(line: str, now: datetime) -> tuple[str, int, float] | None:
+    """(name, size, time) of a line of LIST; None for folders and unknown lines."""
+    m = re.match(r"-\S*\s+\d+\s+\S+\s+\S+\s+(\d+)\s+(\w{3}\s+\d+)\s+(\d{4}|\d+:\d+)\s(.+)$", line)
+    if not m:
+        return None
+    # Recent files have a time instead of the year. The clock of the printer can be ahead.
+    for year in (m[3],) if ":" not in m[3] else (now.year + 1, now.year, now.year - 1):
+        with contextlib.suppress(ValueError):
+            time_of_day = m[3] if ":" in m[3] else "0:00"
+            date = datetime.strptime(f"{year} {m[2]} {time_of_day}", "%Y %b %d %H:%M").replace(tzinfo=UTC)
+            if date <= now + timedelta(days=31):
+                return m[4], int(m[1]), date.timestamp()
+    return None

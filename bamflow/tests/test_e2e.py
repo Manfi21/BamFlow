@@ -4,11 +4,17 @@ Needs the BambuStudio CLI with generated *_full presets (container or BAMBU_STUD
 """
 
 import asyncio
+import contextlib
+import io
 import json
-import re
-import struct
 import os
+import re
+import socket
+import ssl
+import struct
+import subprocess
 import tempfile
+import threading
 import unittest
 import zipfile
 import zlib
@@ -45,6 +51,56 @@ def fake_storage(path: Path) -> None:
         (path / name).write_text(json.dumps({"data": data}))
 
 
+class FakePrinterFtps:
+    """Implicit FTPS server with the commands BamFlow uses."""
+
+    def __init__(self, cert: Path, key: Path, folders: dict[str, list[str] | bytes]):
+        self.folders, self.stored, self.commands = folders, {}, []
+        self.context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.context.load_cert_chain(cert, key)
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.port = self.server.getsockname()[1]
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def close(self):
+        self.server.close()
+
+    def serve(self):
+        while True:
+            try:
+                raw = self.server.accept()[0]
+            except OSError:
+                return
+            with contextlib.suppress(OSError), self.context.wrap_socket(raw, server_side=True) as conn:
+                self.session(conn)
+
+    def session(self, conn):
+        send = lambda text: conn.sendall(f"{text}\r\n".encode())
+        send("220 ready")
+        data = None
+        for line in conn.makefile("r", encoding="utf-8"):
+            command, _, argument = line.strip().partition(" ")
+            self.commands.append(command)
+            if command == "PASV":
+                data = socket.create_server(("127.0.0.1", 0))
+                port = data.getsockname()[1]
+                send(f"227 ok (127,0,0,1,{port >> 8},{port & 255})")
+            elif command in ("LIST", "RETR") and argument not in self.folders:
+                send("550 no such folder")
+            elif command in ("LIST", "STOR", "RETR"):
+                send("150 ok")
+                with self.context.wrap_socket(data.accept()[0], server_side=True) as channel:
+                    if command == "LIST":
+                        channel.sendall("".join(f"{entry}\r\n" for entry in self.folders[argument]).encode())
+                    elif command == "RETR":
+                        channel.sendall(self.folders[argument])
+                    else:
+                        self.stored[argument] = b"".join(iter(lambda: channel.recv(65536), b""))
+                send("226 done")
+            else:
+                send({"USER": "331 password", "PASS": "230 ok", "QUIT": "221 bye"}.get(command, "200 ok"))
+
+
 class FakeSupervisor:
     def __init__(self, cache_root: Path):
         self.cache_root = cache_root
@@ -68,27 +124,39 @@ class FakeSupervisor:
              for key in ("print_status", "print_progress", "remaining_time", "current_layer", "total_layers", "nozzle_temp",
                          "target_nozzle_temp", "bed_temp", "subtask_name", "mqtt_encryption", "developer_lan_mode")]
         self.entities += [{"entity_id": e, "unique_id": f"{SERIAL}_{key}", "platform": "bambu_lab", "device_id": "dev1", "disabled_by": None}
-                          for e, key in (("camera.p1s", "camera"), ("switch.p1s_camera", "camera"), ("image.p1s", "cover_image"))]
+                          for e, key in (("camera.p1s", "camera"), ("switch.p1s_camera", "camera"), ("image.p1s", "cover_image"),
+                                         ("light.p1s_light", "chamber_light"), ("button.p1s_pause", "pause"),
+                                         ("button.p1s_resume", "resume"), ("button.p1s_stop", "stop"),
+                                         ("number.p1s_nozzle_target", "target_nozzle_temperature"),
+                                         ("number.p1s_bed_target", "target_bed_temperature"), ("select.p1s_speed", "Speed"), ("fan.p1s_aux", "aux_fan"))]
+        self.entities.append({"entity_id": "sensor.unit_humidity", "unique_id": f"P1S_{SERIAL}_AMS_AMS1_humidity", "platform": "bambu_lab",
+                              "device_id": "dev2", "disabled_by": None})
+        self.services = []
         self.app = web.Application()
         self.app.add_routes([
             web.get("/core/api/states/{entity}", self.state),
             web.get("/core/api/camera_proxy/camera.p1s", self.snapshot),
+            web.get("/core/api/image_proxy/image.p1s", self.snapshot),
             web.get("/core/websocket", self.websocket),
             web.post("/core/api/bambu_lab/ensure_cache_file", self.ensure),
-            web.post("/core/api/services/bambu_lab/print_project_file", self.print_file),
-            web.post("/core/api/services/notify/mobile_app_test", self.notify),
+            web.post("/core/api/services/{domain}/{service}", self.service),
         ])
 
     async def snapshot(self, request):
         return web.Response(body=self.camera, status=200 if self.camera else 500)
 
     async def state(self, request):
-        if request.match_info["entity"] in ("camera.p1s", "image.p1s"):
-            return web.json_response({"entity_id": request.match_info["entity"], "state": "idle"
-                                      if request.match_info["entity"] == "camera.p1s" else "2026-12-23T10:00:00"})
-        if request.match_info["entity"] == "sensor.print_status":
+        entity = request.match_info["entity"]
+        if entity in ("camera.p1s", "image.p1s"):
+            return web.json_response({"entity_id": entity, "state": "idle"
+                                      if entity == "camera.p1s" else "2026-12-23T10:00:00"})
+        if entity in ("switch.p1s_camera", "light.p1s_light"):
+            return web.json_response({"state": self.sensors.get("camera" if "camera" in entity else "chamber_light", "off")})
+        if entity == "select.p1s_speed":
+            return web.json_response({"state": "standard", "attributes": {"options": ["silent", "standard", "sport"]}})
+        if entity == "sensor.print_status":
             return web.json_response({"state": self.status})
-        key = request.match_info["entity"].removeprefix("sensor.")
+        key = entity.removeprefix("sensor.")
         if not key.startswith("ams_"):
             unit = {"unit_of_measurement": "h"} if key == "remaining_time" else {}
             return web.json_response({"state": self.sensors.get(key, "unknown"), "attributes": unit})
@@ -142,12 +210,19 @@ class FakeSupervisor:
         self.websockets.remove(ws)
         return ws
 
-    async def notify(self, request):
-        self.notifications.append(await request.json())
-        return web.json_response([])
-
-    async def print_file(self, request):
-        self.prints.append(await request.json())
+    async def service(self, request):
+        body = await request.json()
+        domain, service = request.match_info["domain"], request.match_info["service"]
+        if (service == "extrude_retract") != ("return_response" in request.query):
+            return web.json_response({"message": "return_response"}, status=400)  # as Home Assistant
+        if service == "print_project_file":
+            self.prints.append(body)
+        elif domain == "notify":
+            if service != "mobile_app_test":
+                return web.json_response({"message": "Entity not found"}, status=404)  # unknown notify service
+            self.notifications.append(body)
+        else:
+            self.services.append((domain, service, body))
         return web.json_response([])
 
 
@@ -485,11 +560,166 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_live_status(self):
         self.supervisor.status = "running"
-        self.supervisor.sensors.update(print_progress="42", remaining_time="1.5", nozzle_temp="220")
+        self.supervisor.sensors.update(print_progress="42", remaining_time="1.5", nozzle_temp="220", unit_humidity="31")
         status = await (await self.client.get(f"/api/printers/{SERIAL}/status")).json()
         self.assertEqual((status["print_status"], status["print_progress"], status["remaining_s"], status["nozzle_temp"]),
                          ("running", "42", 5400, "220"))
         self.assertIsNone(status["subtask_name"])
+        self.assertIn("target_nozzle_temp", status)
+        self.assertFalse(status["camera_on"])
+        self.assertFalse(status["light_on"])
+        self.assertEqual(status["ams"], [{"label": "AMS 1", "humidity": 31.0}])
+        self.assertEqual((status["speed"], status["speed_options"]), ("standard", ["silent", "standard", "sport"]))
+
+    async def test_printer_card_image_and_controls(self):
+        r = await self.client.get(f"/api/printers/{SERIAL}/image")
+        self.assertEqual((r.status, await r.read()), (200, b"jpeg 1"))
+        self.assertEqual((await self.client.get(f"/api/printers/{SERIAL}/image?live=1")).status, 200)
+        for action, expected in (("pause", ("button", "press", {"entity_id": "button.p1s_pause"})),
+                                 ("light_on", ("light", "turn_on", {"entity_id": "light.p1s_light"})),
+                                 ("camera_on", ("switch", "turn_on", {"entity_id": "switch.p1s_camera"})),
+                                 ("nozzle_temp", ("number", "set_value", {"entity_id": "number.p1s_nozzle_target", "value": 210})),
+                                 ("speed", ("select", "select_option", {"entity_id": "select.p1s_speed", "option": "sport"})),
+                                 ("aux_fan", ("fan", "set_percentage", {"entity_id": "fan.p1s_aux", "percentage": 50}))):
+            body = {"action": action, "value": {"nozzle_temp": 210, "speed": "sport", "aux_fan": 50}.get(action)}
+            self.assertEqual((await self.client.post(f"/api/printers/{SERIAL}/control", json=body)).status, 200)
+            self.assertEqual(self.supervisor.services[-1], expected)
+        self.assertEqual((await self.client.post(f"/api/printers/{SERIAL}/control", json={"action": "bogus"})).status, 400)
+
+    async def test_printer_tools_are_checked_before_they_reach_the_printer(self):
+        async def send(action, **value):
+            r = await self.client.post(f"/api/printers/{SERIAL}/control", json={"action": action, "value": value})
+            return r.status
+
+        self.supervisor.sensors["nozzle_temp"] = "200"
+        for action, value, service, data in (
+                ("home", {}, "move_axis", {"device_id": "dev1", "axis": "Home"}),
+                ("move", {"axis": "Z", "distance": -10}, "move_axis", {"device_id": "dev1", "axis": "Z", "distance": -10}),
+                ("extrude", {"retract": True}, "extrude_retract", {"device_id": "dev1", "type": "Retract"}),
+                ("load", {"slot": 1}, "load_filament", {"entity_id": "sensor.ams_tray_2"}),
+                ("unload", {"slot": 1}, "unload_filament", {"device_id": "dev2"}),
+                ("rfid", {"slot": 0}, "read_rfid", {"entity_id": "sensor.ams_tray_1"}),
+                ("filament", {"slot": 0, "id": "GFSNL08", "color": "#ff8800"}, "set_filament",
+                 {"entity_id": "sensor.ams_tray_1", "tray_info_idx": "GFSNL08", "tray_type": "PETG", "tray_color": "FF8800FF",
+                  "nozzle_temp_min": 230, "nozzle_temp_max": 280})):
+            self.assertEqual(await send(action, **value), 200, action)
+            self.assertEqual(self.supervisor.services[-1], ("bambu_lab", service, data))
+        self.supervisor.services.clear()
+        self.assertEqual(await send("filament", slot=0, id="bogus", color="#ff8800", filament={"id": "x"}), 400)
+        types = await (await self.client.get("/api/filament-types?machine=Bambu Lab P1S 0.4 nozzle")).json()
+        self.assertIn({"id": "GFL03", "name": "eSUN PLA+", "vendor": "eSUN", "type": "PLA", "low": 190, "high": 240}, types)
+        self.assertEqual(await send("move", axis="Z", distance=500), 400)
+        self.assertEqual(await send("move", axis="Z"), 400)
+        self.assertEqual(await send("load", slot=9), 400)
+        self.assertEqual(await send("skip", objects=["1"]), 400)  # no print
+        self.supervisor.sensors["nozzle_temp"] = "25"
+        self.assertEqual(await send("extrude"), 400)
+        self.supervisor.status = "running"
+        for action in ("home", "load", "unload", "extrude", "filament"):
+            self.assertEqual(await send(action, slot=0), 400, action)
+        self.assertEqual(self.supervisor.services, [])
+        self.assertEqual(await send("skip", objects=["12", "34"]), 200)
+        self.assertEqual(self.supervisor.services[-1][2], {"device_id": "dev1", "objects": "12,34"})
+
+    async def test_stored_files_and_ftps_with_self_signed_certificate(self):
+        folder = ha.CACHE_ROOT / SERIAL / "prints"
+        folder.mkdir(parents=True)
+        (folder / "3-Cube.gcode.3mf").write_bytes(b"abc")
+        (folder / "3-Cube.gcode.png").write_bytes(b"png")
+        url = f"/api/printers/{SERIAL}/files"
+        files = await (await self.client.get(url)).json()
+        self.assertEqual([(f["name"], f["size"], f["image"]) for f in files], [("Cube.gcode.3mf", 3, "prints/3-Cube.gcode.png")])
+        self.assertEqual(await (await self.client.get(f"{url}/image?path=prints/3-Cube.gcode.png")).read(), b"png")
+        for path in ("../../../storage/core.config_entries", "prints/3-Cube.gcode.3mf", "/etc/hostname"):
+            self.assertEqual((await self.client.get(f"{url}/image", params={"path": path})).status, 404)
+
+        def certificate(name):
+            cert, key = self.root / f"{name}.pem", self.root / f"{name}.key"
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=printer",
+                            "-keyout", key, "-out", cert], check=True, capture_output=True)
+            return cert, key
+
+        printer = FakePrinterFtps(*certificate("one"), {"/": [
+            "-rwxrwxrwx   1 root  root       3 Dec 30 18:20 3-Cube.gcode.3mf", "drwxrwxrwx   1 root  root   0 Dec 30 18:20 cache",
+            "-rwxrwxrwx   1 root  root       7 Jan 07  2024 gone_plate_1.gcode",
+            "-rwxrwxrwx   1 root  root       9 Jan 08  2024 notes.txt"], "/cache": ["-rwxrwxrwx   1 root  root       8 Dec 30 18:20 3-Cube_plate_1.gcode"], "/timelapse": [
+            "-rwxrwxrwx   1 root  root 1000000 Jan 08  2024 video 1.avi"]})
+        entry = dict(ha.printer(SERIAL), host="127.0.0.1")
+        with mock.patch.object(ha, "FTPS_PORT", printer.port), mock.patch.object(ha, "printer", lambda serial: entry), \
+                mock.patch.object(ha, "FTPS_CERT_DIR", self.root / "certs"):
+            files = await (await self.client.get(f"{url}?source=printer")).json()
+            self.assertEqual([(f["name"], f["size"], f["image"]) for f in files],
+                             [("Cube.gcode.3mf", 3, "prints/3-Cube.gcode.png"), ("video 1.avi", 1000000, None),
+                              ("gone_plate_1.gcode", 7, None)])
+            printer.folders["/timelapse/x.3mf"] = b"model" * 50000
+            await asyncio.to_thread(ha.fetch_file, SERIAL, "printer", "/timelapse/x.3mf", 250000, self.root / "x.3mf")
+            self.assertEqual((self.root / "x.3mf").read_bytes(), b"model" * 50000)
+            progress = []
+            await asyncio.to_thread(ha.ftps_upload, entry, folder / "3-Cube.gcode.3mf", "x.3mf", progress.append)
+            self.assertEqual((printer.stored, progress), ({"/x.3mf": b"abc"}, [100]))
+            printer.context.load_cert_chain(*certificate("two"))  # another certificate: the access code is not sent
+            printer.commands.clear()
+            r = await self.client.get(f"{url}?source=printer")
+            self.assertEqual(r.status, 400)
+            self.assertIn("certificate mismatch", (await r.json())["error"])
+            self.assertNotIn("PASS", printer.commands)
+        printer.close()
+
+    async def test_print_and_slice_stored_files(self):
+        info = await self.upload("cube.stl", cube_stl(20).encode())
+        job = await self.run_job({"file_id": info["file_id"], "printer": SERIAL, "machine": "Bambu Lab P1S 0.4 nozzle",
+                                  "process": "0.20mm Standard @BBL X1C", "print": "", "mapping": [1],
+                                  "filaments": ["Bambu PLA Basic @BBL P1S 0.4 nozzle"]})
+        data = Path(self.webapp[self.main.APP].jobs[job["id"]]["output"]).read_bytes()
+        folder = ha.CACHE_ROOT / SERIAL / "prints"
+        folder.mkdir(parents=True)
+        (folder / f"{len(data)}-Cube_1a2b3c.gcode.3mf").write_bytes(data)
+        url = f"/api/printers/{SERIAL}/files"
+        listed = (await (await self.client.get(url)).json())[0]
+
+        async def open_file(source, path, size=len(data)):
+            return await self.client.post(f"{url}/open", json={"source": source, "path": path, "size": size})
+
+        uploads = self.root / "data/uploads"
+        before = len(list(uploads.iterdir()))
+        (folder / "bad.3mf").write_bytes(b"no zip")
+        for path in ("../../../storage/core.config_entries", "../../../storage/x.3mf", "prints/missing.3mf", "prints/bad.3mf"):
+            self.assertEqual((await open_file("cache", path)).status, 400, path)
+        self.assertEqual(len(list(uploads.iterdir())), before)  # nothing left of refused files
+
+        stored = await (await open_file("cache", listed["path"])).json()
+        self.assertEqual((stored["file"], stored["model_plates"], [p["plate"] for p in stored["sliced"]]), ("Cube.3mf", [1], [1]))
+        # Also in the media cache: no connection to the printer.
+        with mock.patch.object(ha, "_ftps", side_effect=AssertionError):
+            self.assertEqual((await open_file("printer", f"/cache/{Path(listed['path']).name}")).status, 200)
+        ftp = mock.MagicMock()
+        ftp.__enter__.return_value.retrieve = lambda path, f: f.write(data)
+        with mock.patch.object(ha, "_ftps", return_value=ftp):
+            self.assertEqual((await (await open_file("printer", "/Other.3mf")).json())["file"], "Other.3mf")
+
+        async def print_file(**body):
+            return await self.client.post(f"/api/files/{stored['file_id']}/print", json={"printer": SERIAL, "plates": [1], "mapping": [1], **body})
+        self.assertEqual((await print_file(mapping=[None])).status, 400)
+        self.assertEqual((await print_file(plates=[2])).status, 400)
+        with mock.patch.object(slicer, "run", side_effect=AssertionError):  # printed as it is
+            r = await print_file(print="queue")
+            self.assertEqual(r.status, 200, await r.text())
+            async with asyncio.timeout(10):
+                while not (items := (await self.queue())["items"]):
+                    await asyncio.sleep(0.05)
+        self.assertEqual((items[0]["name"], items[0]["ams_mapping"], items[0]["prediction_s"]), ("Cube", "1", job["report"]["prediction_s"]))
+        self.assertEqual(self.pipeline.file(items[0]).read_bytes(), data)
+
+        again = await self.run_job({"file_id": stored["file_id"], "printer": SERIAL, "machine": "Bambu Lab P1S 0.4 nozzle", "print": "",
+                                    "tweaks": {"wall_loops": "4"}})
+        self.assertEqual(again["state"], "done", again["message"])
+
+        only_gcode = self.root / "gcode.3mf"
+        with zipfile.ZipFile(io.BytesIO(data)) as src, zipfile.ZipFile(only_gcode, "w") as dst:
+            for item in src.infolist():
+                if not item.filename.endswith(".model"):
+                    dst.writestr(item, src.read(item))
+        self.assertEqual(slicer.stored_info(only_gcode)["model_plates"], [])
 
     async def test_filament_library_and_favorites(self):
         self.assertEqual((await self.client.get("/api/filaments")).status, 400)  # no login

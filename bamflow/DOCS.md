@@ -165,10 +165,10 @@ On the x86-64 computer. `V` is the version shown on the app page of BamFlow in H
 echo "SLICER_KEY=$(openssl rand -hex 16)" > ~/bamflow-slicer.env && chmod 600 ~/bamflow-slicer.env
 cat ~/bamflow-slicer.env
 
-V=0.3.21
+V=0.4.0-beta3
 docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
   ghcr.io/manfi21/bamflow:$V /venv/bin/python -m app.remote
-docker logs bamflow-slicer  # "BamFlow slicer service 0.3.21 started"
+docker logs bamflow-slicer  # "BamFlow slicer service 0.4.0-beta3 started"
 ```
 
 In Home Assistant: BamFlow → Configuration, then restart the app:
@@ -186,7 +186,7 @@ App and service must have the same version, otherwise BamFlow refuses to slice a
 the app, on the x86-64 computer:
 
 ```bash
-V=0.3.21  # new version of the app
+V=0.4.0-beta3  # new version of the app
 docker pull ghcr.io/manfi21/bamflow:$V && docker rm -f bamflow-slicer
 docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
   ghcr.io/manfi21/bamflow:$V /venv/bin/python -m app.remote

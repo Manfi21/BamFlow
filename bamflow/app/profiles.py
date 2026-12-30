@@ -72,6 +72,19 @@ class Profiles:
         return self._names(ptype, machine)
 
     @lru_cache(maxsize=None)
+    def filaments(self, machine: str | None = None) -> dict[str, dict]:
+        """Filaments by the id the AMS uses, with manufacturer and nozzle temperatures."""
+        result = {}
+        for preset in self.names("filament", machine):
+            data = self.resolve("filament", preset)
+            vendor, kind, low, high = ((_as_list(data.get(k)) or [""])[0] for k in (
+                "filament_vendor", "filament_type", "nozzle_temperature_range_low", "nozzle_temperature_range_high"))
+            if data.get("filament_id") and kind and low and high:
+                result.setdefault(data["filament_id"], {"id": data["filament_id"], "name": preset.split(" @")[0], "vendor": vendor or "Generic",
+                                                        "type": kind, "low": int(low), "high": int(high)})
+        return result
+
+    @lru_cache(maxsize=None)
     def _names(self, ptype: str, machine: str | None) -> list[str]:
         result = []
         for name in self.paths[ptype]:

@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.4.0-beta3
+
+- Files tab: G-code that the printer unpacked from a listed 3MF is hidden
+
+## 0.4.0-beta2
+
+- Files tab: files on the SD card of the printer and in the media cache of Home Assistant, in sections that can be folded
+- Print stored files again, or slice them again with other settings if they still have their model
+- Set filament of a tray with manufacturer (Bambu Lab, SUNLU, eSUN, Polymaker, Overture, generic)
+- Printer card: filaments drawn as spools, target temperature always shown
+- Fix: FTPS accepts the self-signed certificate of the printer (trusted on first use, stored per printer)
+- New API: `GET /api/printers/{serial}/files`, `POST /api/printers/{serial}/files/open`, `POST /api/files/{id}/print`,
+  `GET /api/filament-types`
+
+## 0.4.0-beta1
+
+- Printer card: live camera or cover image, print progress, AMS with humidity, printer details; controls for
+  pause/resume/stop, chamber light, camera, print speed, target temperatures and fans, axes and extruder, loading,
+  unloading and setting filament, RFID, skipping objects
+- New API: `GET /api/printers/{serial}/image`, `POST /api/printers/{serial}/control`
+
 ## 0.3.21
 
 - Fix: HA config entries read from .storage, device and entity registries via WebSocket API

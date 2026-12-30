@@ -203,7 +203,7 @@ class LogTest(unittest.TestCase):
 
     def test_version_has_changelog(self):
         root = Path(__file__).parent.parent
-        version = re.search(r'^version: "(\d+\.\d+\.\d+)"$', (root / "config.yaml").read_text(), re.M)[1]
+        version = re.search(r'^version: "(\d+\.\d+\.\d+(?:-beta\d+)?)"$', (root / "config.yaml").read_text(), re.M)[1]
         self.assertEqual(re.search(r"^## (.+)$", (root / "CHANGELOG.md").read_text(), re.M)[1], version)
         docs = root / "DOCS.md"  # not in the image
         if docs.exists():  # commands for the slicer service

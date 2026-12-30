@@ -14,6 +14,7 @@
     <button role="tab" id="tab-print" aria-controls="print" data-t>Print</button>
     <button role="tab" id="tab-pipeline" aria-controls="pipeline-page"><span data-t>Pipeline</span> <span id="badge" class="badge hidden"></span></button>
     <button role="tab" id="tab-filament" aria-controls="filament" data-t>Filament</button>
+    <button role="tab" id="tab-files" aria-controls="files" data-t>Files</button>
     <button role="tab" id="tab-account" aria-controls="account" data-t>Account</button>
     <button role="tab" id="tab-log" aria-controls="log" data-t>Log</button>
   </div>
@@ -24,6 +25,7 @@
     <div class="links"><a href="#log" id="job-alert-log" data-t>Slicer log</a><button class="secondary" id="job-alert-close" data-t>Close</button></div>
   </div>
   <div role="tabpanel" id="print" aria-labelledby="tab-print">
+    <p id="printer-error" class="err" role="alert"></p>
     <div id="printers"></div>
     <section>
       <h2><span class="step">1</span> <span data-t>Model</span></h2>
@@ -121,6 +123,11 @@
     </section>
   </div>
 
+  <div role="tabpanel" id="files" aria-labelledby="tab-files" hidden>
+    <div id="file-lists"></div>
+    <button id="files-btn" class="secondary" data-t>Refresh</button>
+  </div>
+
   <div role="tabpanel" id="account" aria-labelledby="tab-account" hidden>
     <section>
       <h2 data-t>Bambu account</h2>
@@ -183,6 +190,11 @@
   <label for="gcode-layer" id="gcode-status" role="status"></label>
   <input id="gcode-layer" type="range" min="1" max="1" value="1" disabled>
   <div id="gcode-legend" class="facts"></div>
+</dialog>
+<dialog id="sheet" aria-labelledby="sheet-title">
+  <div class="head"><h2 id="sheet-title"></h2><button class="secondary" id="sheet-close" data-t>Close</button></div>
+  <p id="sheet-error" class="err" role="alert"></p>
+  <div id="sheet-body"></div>
 </dialog>
 <script src="static/i18n.js"></script>
 <script src="static/app.js"></script>
