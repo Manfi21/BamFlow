@@ -85,33 +85,9 @@ def _headers() -> dict:
 
 async def printers() -> list[dict]:
     """Printers configured in ha-bambulab, with host, access code and HA device id."""
-    # Try HA API first (stable, versioned)
-    try:
-        entries = await get_config_entries(DOMAIN)
-        devices = await get_devices()
-        return find_printer_devices(entries, devices)
-    except Exception as err:
-        log.warning("HA API printer discovery failed, falling back to storage: %s", err)
-    # Fallback: direct storage read (deprecated)
-    devices = _storage("core.device_registry")["devices"]
-    result = []
-    for entry in _storage("core.config_entries")["entries"]:
-        serial = entry.get("data", {}).get("serial")
-        if entry["domain"] != DOMAIN or not serial or entry.get("disabled_by"):
-            continue
-        device = next((d for d in devices if [DOMAIN, serial] in d["identifiers"]), None)
-        if device is None:
-            continue
-        opts = entry.get("options", {})
-        result.append({
-            "serial": serial,
-            "device_type": entry["data"].get("device_type", ""),
-            "name": device.get("name_by_user") or opts.get("name") or device.get("name") or serial,
-            "device_id": device["id"],
-            "host": opts.get("host", ""),
-            "access_code": opts.get("access_code", ""),
-        })
-    return result
+    entries = await get_config_entries(DOMAIN)
+    devices = await get_devices()
+    return find_printer_devices(entries, devices)
 
 
 def printers_sync() -> list[dict]:
@@ -119,43 +95,18 @@ def printers_sync() -> list[dict]:
     try:
         return asyncio.run(printers())
     except RuntimeError:
-        # Already in event loop, run sync fallback
-        devices = _storage("core.device_registry")["devices"]
-        result = []
-        for entry in _storage("core.config_entries")["entries"]:
-            serial = entry.get("data", {}).get("serial")
-            if entry["domain"] != DOMAIN or not serial or entry.get("disabled_by"):
-                continue
-            device = next((d for d in devices if [DOMAIN, serial] in d["identifiers"]), None)
-            if device is None:
-                continue
-            opts = entry.get("options", {})
-            result.append({
-                "serial": serial,
-                "device_type": entry["data"].get("device_type", ""),
-                "name": device.get("name_by_user") or opts.get("name") or device.get("name") or serial,
-                "device_id": device["id"],
-                "host": opts.get("host", ""),
-                "access_code": opts.get("access_code", ""),
-            })
-        return result
+        # Already in event loop - this should not happen in production
+        # but we can't call asyncio.run() from a running event loop.
+        # The caller should use printers() directly in async context.
+        raise RuntimeError("printers_sync() cannot be called from within an event loop")
 
 
 async def cloud_account() -> dict:
     """Bambu login stored by ha-bambulab, {} if it is set up for LAN only."""
-    try:
-        entries = await get_config_entries(DOMAIN)
-        for entry in entries:
-            opts = {**entry.get("data", {}), **entry.get("options", {})}
-            if not entry.get("disabled_by") and opts.get("auth_token"):
-                return {"token": opts["auth_token"], "email": opts.get("email", ""),
-                        "region": "china" if opts.get("region") == "China" else "global"}
-    except Exception as err:
-        log.warning("HA API cloud_account failed, falling back to storage: %s", err)
-    # Fallback: direct storage read
-    for entry in _storage("core.config_entries")["entries"]:
+    entries = await get_config_entries(DOMAIN)
+    for entry in entries:
         opts = {**entry.get("data", {}), **entry.get("options", {})}
-        if entry["domain"] == DOMAIN and not entry.get("disabled_by") and opts.get("auth_token"):
+        if not entry.get("disabled_by") and opts.get("auth_token"):
             return {"token": opts["auth_token"], "email": opts.get("email", ""),
                     "region": "china" if opts.get("region") == "China" else "global"}
     return {}
@@ -187,15 +138,8 @@ def printer(serial: str) -> dict:
 
 async def trays(serial: str) -> list[dict]:
     """AMS trays and external spools of a printer with their print slot (ams_mapping value)."""
-    # Try HA API first
-    try:
-        devices = await get_devices()
-        entities = await get_entities()
-    except Exception as err:
-        log.warning("HA API trays failed, falling back to storage: %s", err)
-        devices = _storage("core.device_registry")["devices"]
-        entities = _storage("core.entity_registry")["entities"]
-
+    devices = await get_devices()
+    entities = await get_entities()
     root = next((d for d in devices if [DOMAIN, serial] in d.get("identifiers", [])), None)
     if root is None:
         raise PrinterError(f"printer {serial} not found in ha-bambulab")
@@ -233,13 +177,7 @@ async def trays(serial: str) -> list[dict]:
 async def _sensors(serial: str, keys: tuple) -> dict[str, dict]:
     """HA states of ha-bambulab printer sensors by key; missing or disabled sensors are left out."""
     wanted = {f"{serial}_{key}": key for key in keys}
-    # Try HA API first
-    try:
-        entities_all = await get_entities()
-    except Exception as err:
-        log.warning("HA API _sensors failed, falling back to storage: %s", err)
-        entities_all = _storage("core.entity_registry")["entities"]
-
+    entities_all = await get_entities()
     entities = {wanted[e["unique_id"]]: e["entity_id"] for e in entities_all
                 if e.get("platform") == DOMAIN and e["unique_id"] in wanted and not e.get("disabled_by")
                 and not e["entity_id"].startswith("switch.")}  # the camera switch has the unique_id of the camera
@@ -253,11 +191,13 @@ async def _sensors(serial: str, keys: tuple) -> dict[str, dict]:
 
 
 def status_entity(serial: str) -> str | None:
-    # Try HA API first
     try:
         entities_all = asyncio.run(get_entities())
-    except Exception:
-        entities_all = _storage("core.entity_registry")["entities"]
+    except RuntimeError:
+        # Already in event loop - use sync fallback via storage
+        # This is a rare case, fallback to storage
+        return next((e["entity_id"] for e in _storage("core.entity_registry")["entities"] if e.get("platform") == DOMAIN
+                     and e["unique_id"] == f"{serial}_print_status" and not e.get("disabled_by")), None)
     return next((e["entity_id"] for e in entities_all if e.get("platform") == DOMAIN
                  and e["unique_id"] == f"{serial}_print_status" and not e.get("disabled_by")), None)
 
