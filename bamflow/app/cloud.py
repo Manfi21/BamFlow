@@ -46,6 +46,7 @@ class BambuCloud:
         self.store.write_text(json.dumps(self.state))
         self.store.chmod(0o600)
         self.pending = {}
+        self.rejected.clear()
 
     def logout(self) -> None:
         self.state = {}

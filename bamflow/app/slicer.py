@@ -102,7 +102,7 @@ async def _read_progress(fifo: int, on_progress: Callable[[int, str], None]) -> 
                 step = json.loads(line)
                 on_progress(int(step["total_percent"]), step["message"])
             except (ValueError, KeyError):
-                continue
+                log.debug("slicer progress: unparseable line: %s", line.strip()[:200])
     finally:
         transport.close()
 

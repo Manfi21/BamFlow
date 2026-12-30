@@ -23,7 +23,7 @@ map:
   # ha-bambulab file cache: /media/ha-bambulab/<serial>/prints
   - type: media
     read_only: false
-# Data in backups: only settings and login
+# Data in backups: only settings and login. Pipeline queue is ephemeral and not restored.
 backup_exclude:
   - uploads/*
   - jobs/*

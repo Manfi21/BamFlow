@@ -27,7 +27,7 @@ WEB = Path(__file__).parent / "web"
 THREE = Path(os.environ.get("THREE_DIR", "/opt/three"))  # three.js for the 3D preview
 LOG_FILE = DATA / "bamflow.log"
 INGRESS_IP = "172.30.32.2"
-MAX_COPIES = 500
+MAX_COPIES = 50
 NO_SLICER = "no slicer on this computer: enter a slicer service in the configuration of the app"
 CLOUD = "cloud:"  # preset reference prefix for synced presets; system presets are referenced by name
 BED_TYPES = ["Cool Plate", "Engineering Plate", "High Temp Plate", "Textured PEI Plate", "Supertack Plate"]
@@ -462,6 +462,17 @@ def _prune(directory: Path, keep: int, used: set[str] = frozenset()) -> None:
             shutil.rmtree(old, ignore_errors=True)
 
 
+def _sanitize_error(err: Exception) -> str:
+    """Return a client-safe error message, log full detail server-side."""
+    msg = str(err)
+    # Hide file paths, internal details
+    msg = re.sub(r"/data/[^:\s]+", "<path>", msg)
+    msg = re.sub(r"/homeassistant/[^:\s]+", "<path>", msg)
+    msg = re.sub(r"/media/[^:\s]+", "<path>", msg)
+    msg = re.sub(r"/opt/[^:\s]+", "<path>", msg)
+    return msg
+
+
 # --- HTTP API ----------------------------------------------------------------------------------------------------
 
 routes = web.RouteTableDef()
@@ -481,7 +492,7 @@ async def guard(request: web.Request, handler):
         return response
     except (ValueError, KeyError, CloudError, ha.PrinterError, slicer.SliceError) as err:
         log.warning("%s %s: %s", request.method, request.path, err)
-        return web.json_response({"error": str(err), "confirm": isinstance(err, ha.ConfirmError)}, status=400)
+        return web.json_response({"error": _sanitize_error(err), "confirm": isinstance(err, ha.ConfirmError)}, status=400)
 
 
 @routes.get("/")

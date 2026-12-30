@@ -350,9 +350,10 @@ async def _watch_upload(name: str, on_progress: Callable[[int], None]) -> None:
 async def upload(p: dict, local: Path, name: str, on_progress: Callable[[int], None]) -> str:
     """Put the file on the printer: via the ha-bambulab media cache, else own FTPS upload. Returns the method."""
     cache_dir = CACHE_ROOT / p["serial"] / "prints"
+    cache_file = cache_dir / name
     if CACHE_ROOT.is_dir():
         cache_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(local, cache_dir / name)
+        shutil.copyfile(local, cache_file)
         body = {"serial": p["serial"], "cache_path": f"{p['serial']}/prints/{name}", "expected_size": local.stat().st_size}
         watch = asyncio.create_task(_watch_upload(name, on_progress))
         try:
@@ -366,6 +367,8 @@ async def upload(p: dict, local: Path, name: str, on_progress: Callable[[int], N
             reason = str(err) or type(err).__name__
         finally:
             watch.cancel()
+            # Clean up cache file on failure
+            cache_file.unlink(missing_ok=True)
         log.warning("upload via ha-bambulab failed (%s), trying FTPS", reason)
     if not p["host"] or not p["access_code"]:
         raise PrinterError("no printer host/access code in ha-bambulab for FTPS upload")
