@@ -3,6 +3,7 @@
 import asyncio
 import html
 import json
+import logging
 import os
 import re
 import struct
@@ -10,6 +11,7 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
+log = logging.getLogger(__name__)
 BAMBU_STUDIO = os.environ.get("BAMBU_STUDIO", "/opt/bambustudio/AppRun")
 SLICE_TIMEOUT_S = 1800
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
