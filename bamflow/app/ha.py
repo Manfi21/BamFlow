@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import ftplib
+import hashlib
 import json
 import logging
 import os
@@ -21,7 +22,48 @@ STORAGE = Path(os.environ.get("HA_STORAGE", "/homeassistant/.storage"))
 CACHE_ROOT = Path(os.environ.get("HA_CACHE_ROOT", "/media/ha-bambulab"))  # ha-bambulab file cache (v3.x): <media>/ha-bambulab/<serial>/prints
 SUPERVISOR = "http://supervisor"
 EXTERNAL = "external"
+FTPS_CERT_DIR = Path(os.environ.get("BAMBU_DATA", "/data")) / "ftps_certs"
 log = logging.getLogger(__name__)
+
+
+def _cert_fingerprint(der_cert: bytes) -> str:
+    """SHA256 fingerprint of a DER-encoded certificate."""
+    return hashlib.sha256(der_cert).hexdigest()
+
+
+def _load_trusted_fingerprint(host: str) -> str | None:
+    """Load stored fingerprint for a host, if any."""
+    FTPS_CERT_DIR.mkdir(parents=True, exist_ok=True)
+    path = FTPS_CERT_DIR / f"{host}.sha256"
+    if path.exists():
+        return path.read_text().strip()
+    return None
+
+
+def _save_trusted_fingerprint(host: str, fingerprint: str) -> None:
+    """Save fingerprint for a host (TOFU)."""
+    FTPS_CERT_DIR.mkdir(parents=True, exist_ok=True)
+    path = FTPS_CERT_DIR / f"{host}.sha256"
+    path.write_text(fingerprint)
+
+
+def _verify_tls_connection(ftp: ftplib.FTP_TLS, host: str) -> None:
+    """Verify TLS connection using TOFU: trust on first use, then enforce same cert."""
+    sock = ftp.sock
+    if not isinstance(sock, ssl.SSLSocket):
+        raise PrinterError("FTPS connection not encrypted")
+    der_cert = sock.getpeercert(binary_form=True)
+    if not der_cert:
+        raise PrinterError("No peer certificate in FTPS connection")
+    fingerprint = _cert_fingerprint(der_cert)
+    trusted = _load_trusted_fingerprint(host)
+    if trusted is None:
+        # First connection: trust and store
+        _save_trusted_fingerprint(host, fingerprint)
+        log.info("FTPS TOFU: trusted certificate for %s (fingerprint %s...)", host, fingerprint[:16])
+    elif trusted != fingerprint:
+        raise PrinterError(f"FTPS certificate mismatch for {host}: expected {trusted[:16]}..., got {fingerprint[:16]}... (MitM?)")
+    # else: matches, OK
 
 
 class PrinterError(Exception):
@@ -405,12 +447,13 @@ class _ImplicitFTPS(ftplib.FTP_TLS):
 
 def ftps_upload(host: str, access_code: str, local: Path, name: str, on_progress: Callable[[int], None]) -> None:
     ctx = ssl.create_default_context()
-    # shortcut: printer certificate not verified (Bambu device CA not bundled); LAN only
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    # TOFU: require valid cert chain (self-signed OK), verify after connect
+    ctx.check_hostname = False  # printer cert CN may not match IP
+    ctx.verify_mode = ssl.CERT_REQUIRED
     ftp = _ImplicitFTPS(ctx)
     try:
         ftp.connect(host, 990, timeout=30)
+        _verify_tls_connection(ftp, host)
         ftp.login("bblp", access_code)
         ftp.prot_p()
         with local.open("rb") as f:

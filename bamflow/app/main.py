@@ -442,7 +442,13 @@ def _safe(name: str) -> str:
 
 
 def _read_json(path: Path) -> dict:
-    return json.loads(path.read_text()) if path.exists() else {}
+    if not path.exists():
+        return {}
+    try:
+        return json.loads(path.read_text())
+    except Exception as err:
+        log.warning("%s unreadable, using defaults: %s", path.name, err)
+        return {}
 
 
 def _write_json(path: Path, data: dict) -> None:
