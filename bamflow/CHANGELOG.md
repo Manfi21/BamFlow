@@ -1,6 +1,8 @@
 # Changelog
 
-## 0.3.20
+## 0.3.21
+
+- Fix: HA config entries read from .storage, device and entity registries via WebSocket API
 
 - Stability: handle corrupt pipeline.json, options.json, settings.json gracefully at startup
 - Security: FTPS upload now uses TOFU (Trust on First Use) for TLS certificate verification
