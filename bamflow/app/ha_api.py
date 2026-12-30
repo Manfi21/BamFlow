@@ -9,7 +9,7 @@ from pathlib import Path
 
 import aiohttp
 
-SUPERVISOR = "http://supervisor"
+SUPERVISOR = os.environ.get("HA_SUPERVISOR", "http://supervisor")
 log = logging.getLogger(__name__)
 
 # Cache for registry data (TTL seconds)

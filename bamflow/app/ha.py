@@ -17,11 +17,10 @@ from pathlib import Path
 
 import aiohttp
 
-from .ha_api import DOMAIN, find_printer_devices, get_config_entries, get_devices, get_entities
+from .ha_api import DOMAIN, SUPERVISOR, find_printer_devices, get_config_entries, get_devices, get_entities
 
 STORAGE = Path(os.environ.get("HA_STORAGE", "/homeassistant/.storage"))
 CACHE_ROOT = Path(os.environ.get("HA_CACHE_ROOT", "/media/ha-bambulab"))  # ha-bambulab file cache (v3.x): <media>/ha-bambulab/<serial>/prints
-SUPERVISOR = "http://supervisor"
 EXTERNAL = "external"
 FTPS_CERT_DIR = Path(os.environ.get("BAMBU_DATA", "/data")) / "ftps_certs"
 log = logging.getLogger(__name__)
