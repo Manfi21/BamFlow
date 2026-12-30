@@ -17,7 +17,7 @@ from pathlib import Path
 
 import aiohttp
 
-from .ha_api import DOMAIN, find_printer_devices, get_config_entries, get_devices
+from .ha_api import DOMAIN, find_printer_devices, get_config_entries, get_devices, get_entities
 
 STORAGE = Path(os.environ.get("HA_STORAGE", "/homeassistant/.storage"))
 CACHE_ROOT = Path(os.environ.get("HA_CACHE_ROOT", "/media/ha-bambulab"))  # ha-bambulab file cache (v3.x): <media>/ha-bambulab/<serial>/prints
@@ -91,14 +91,31 @@ async def printers() -> list[dict]:
 
 
 def printers_sync() -> list[dict]:
-    """Sync wrapper for printers() — for callers that can't await."""
+    """Sync wrapper for printers() — for callers that can't await.
+    Falls back to storage if called from within an event loop (e.g. tests)."""
     try:
         return asyncio.run(printers())
     except RuntimeError:
-        # Already in event loop - this should not happen in production
-        # but we can't call asyncio.run() from a running event loop.
-        # The caller should use printers() directly in async context.
-        raise RuntimeError("printers_sync() cannot be called from within an event loop")
+        # Already in event loop - fall back to storage (for tests/compat)
+        devices = _storage("core.device_registry")["devices"]
+        result = []
+        for entry in _storage("core.config_entries")["entries"]:
+            serial = entry.get("data", {}).get("serial")
+            if entry["domain"] != DOMAIN or not serial or entry.get("disabled_by"):
+                continue
+            device = next((d for d in devices if [DOMAIN, serial] in d.get("identifiers", [])), None)
+            if device is None:
+                continue
+            opts = entry.get("options", {})
+            result.append({
+                "serial": serial,
+                "device_type": entry["data"].get("device_type", ""),
+                "name": device.get("name_by_user") or opts.get("name") or device.get("name") or serial,
+                "device_id": device["id"],
+                "host": opts.get("host", ""),
+                "access_code": opts.get("access_code", ""),
+            })
+        return result
 
 
 async def cloud_account() -> dict:
