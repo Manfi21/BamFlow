@@ -17,11 +17,10 @@ from pathlib import Path
 
 import aiohttp
 
-from .ha_api import DOMAIN, find_printer_devices, get_config_entries, get_devices, get_entities
+from .ha_api import DOMAIN, find_printer_devices, get_config_entries, get_devices, get_entities, _supervisor_url
 
 STORAGE = Path(os.environ.get("HA_STORAGE", "/homeassistant/.storage"))
 CACHE_ROOT = Path(os.environ.get("HA_CACHE_ROOT", "/media/ha-bambulab"))  # ha-bambulab file cache (v3.x): <media>/ha-bambulab/<serial>/prints
-SUPERVISOR = os.environ.get("HA_SUPERVISOR", "http://supervisor")
 EXTERNAL = "external"
 FTPS_CERT_DIR = Path(os.environ.get("BAMBU_DATA", "/data")) / "ftps_certs"
 log = logging.getLogger(__name__)
@@ -174,7 +173,7 @@ async def trays(serial: str) -> list[dict]:
             slot = _slot(e["unique_id"], children[e["device_id"]])
             if slot is None:
                 continue
-            async with s.get(f"{SUPERVISOR}/core/api/states/{e['entity_id']}") as r:
+            async with s.get(f"{_supervisor_url()}/core/api/states/{e['entity_id']}") as r:
                 if r.status != 200:
                     continue
                 attrs = (await r.json()).get("attributes", {})
@@ -203,7 +202,7 @@ async def _sensors(serial: str, keys: tuple) -> dict[str, dict]:
                 and not e["entity_id"].startswith("switch.")}  # the camera switch has the unique_id of the camera
 
     async def read(s, entity_id):
-        async with s.get(f"{SUPERVISOR}/core/api/states/{entity_id}") as r:
+        async with s.get(f"{_supervisor_url()}/core/api/states/{entity_id}") as r:
             return await r.json() if r.status == 200 else {"state": "unknown"}
 
     async with aiohttp.ClientSession(headers=_headers(), timeout=aiohttp.ClientTimeout(total=20)) as s:
@@ -243,7 +242,7 @@ async def picture(serial: str, live: bool) -> str | None:
 async def _snapshot(serial: str, camera: str) -> str:
     """Saved in the media folder: both phone systems load it from there, only with a login. Keeps one per printer."""
     async with aiohttp.ClientSession(headers=_headers(), timeout=aiohttp.ClientTimeout(total=20)) as s:
-        async with s.get(f"{SUPERVISOR}/core/api/camera_proxy/{camera}") as r:
+        async with s.get(f"{_supervisor_url()}/core/api/camera_proxy/{camera}") as r:
             data = await r.read()
             # The camera entity is available even if the printer sends no pictures.
             if r.status != 200 or not data:
@@ -377,7 +376,7 @@ def check_materials(used: list[tuple[dict, dict]]) -> None:
 @contextlib.asynccontextmanager
 async def websocket():
     """Authenticated WebSocket connection to Home Assistant."""
-    async with aiohttp.ClientSession() as s, s.ws_connect(f"{SUPERVISOR}/core/websocket", heartbeat=30) as ws:
+    async with aiohttp.ClientSession() as s, s.ws_connect(f"{_supervisor_url()}/core/websocket", heartbeat=30) as ws:
         await ws.receive_json()
         await ws.send_json({"type": "auth", "access_token": os.environ.get("SUPERVISOR_TOKEN", "")})
         await ws.receive_json()
@@ -408,7 +407,7 @@ async def upload(p: dict, local: Path, name: str, on_progress: Callable[[int], N
         watch = asyncio.create_task(_watch_upload(name, on_progress))
         try:
             async with aiohttp.ClientSession(headers=_headers(), timeout=aiohttp.ClientTimeout(total=900)) as s:
-                async with s.post(f"{SUPERVISOR}/core/api/{DOMAIN}/ensure_cache_file", json=body) as r:
+                async with s.post(f"{_supervisor_url()}/core/api/{DOMAIN}/ensure_cache_file", json=body) as r:
                     text = await r.text()
             if r.status == 200 and json.loads(text).get("status") in ("uploaded", "present"):
                 return "ha-bambulab"
@@ -441,20 +440,20 @@ async def start_print(p: dict, filepath: str, plate: int, use_ams: bool, ams_map
         "layer_inspect": bool(options.get("layer_inspect", True)),
     }
     async with aiohttp.ClientSession(headers=_headers()) as s:
-        async with s.post(f"{SUPERVISOR}/core/api/services/{DOMAIN}/print_project_file", json=data) as r:
+        async with s.post(f"{_supervisor_url()}/core/api/services/{DOMAIN}/print_project_file", json=data) as r:
             if r.status != 200:
                 raise PrinterError(f"print_project_file: HTTP {r.status} {(await r.text())[:300]}")
 
 
 async def notify(name: str, data: dict) -> None:
     async with aiohttp.ClientSession(headers=_headers(), timeout=aiohttp.ClientTimeout(total=20)) as s:
-        async with s.post(f"{SUPERVISOR}/core/api/services/notify/{name}", json=data) as r:
+        async with s.post(f"{_supervisor_url()}/core/api/services/notify/{name}", json=data) as r:
             if r.status != 200:
                 raise PrinterError(f"notify.{name}: HTTP {r.status} {(await r.text())[:200]}")
 
 
 async def mqtt_credentials() -> dict:
-    async with aiohttp.ClientSession(headers=_headers()) as s, s.get(f"{SUPERVISOR}/services/mqtt") as r:
+    async with aiohttp.ClientSession(headers=_headers()) as s, s.get(f"{_supervisor_url()}/services/mqtt") as r:
         if r.status != 200:
             raise PrinterError("MQTT service not available (Mosquitto broker app installed?)")
         return (await r.json())["data"]
