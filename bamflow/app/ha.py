@@ -416,8 +416,7 @@ async def upload(p: dict, local: Path, name: str, on_progress: Callable[[int], N
             reason = str(err) or type(err).__name__
         finally:
             watch.cancel()
-            # Clean up cache file on failure
-            cache_file.unlink(missing_ok=True)
+        cache_file.unlink(missing_ok=True)
         log.warning("upload via ha-bambulab failed (%s), trying FTPS", reason)
     if not p["host"] or not p["access_code"]:
         raise PrinterError("no printer host/access code in ha-bambulab for FTPS upload")
