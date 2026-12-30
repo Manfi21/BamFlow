@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0-beta6
+
+- Presets tab: set the default printer, machine, process and filament preset without a model; own presets can be saved without changes
+
+## 0.4.0-beta5
+
+- Presets tab: own process presets from a base preset and changed settings, to choose for every model
+- New API: `GET`, `POST` and `DELETE /api/own-presets`
+
+## 0.4.0-beta4
+
+- Fix: a failed print start no longer blocks the pipeline; it can be repeated or removed, with the same checks as every start
+
 ## 0.4.0-beta3
 
 - Files tab: G-code that the printer unpacked from a listed 3MF is hidden

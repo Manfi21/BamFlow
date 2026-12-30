@@ -1,7 +1,7 @@
 const $ = id => document.getElementById(id);
 const FROM_3MF = "";
 const OPTIONS = ["bed_leveling", "flow_cali", "vibration_cali", "layer_inspect", "timelapse"];
-const TABS = { print: "print", pipeline: "pipeline-page", filament: "filament", files: "files", account: "account", log: "log" };
+const TABS = { print: "print", pipeline: "pipeline-page", filament: "filament", presets: "presets", files: "files", account: "account", log: "log" };
 let meta = {}, model = null, trays = [], mapping = [], plate = 1, previewId = 0;
 
 // --- helpers ---
@@ -25,7 +25,7 @@ function swatch(c) { return color(c) && `<span class="swatch" ${color(c)}></span
 function fill(select, values, selected, emptyLabel) {
   select.innerHTML = "";
   if (emptyLabel !== undefined) select.add(new Option(emptyLabel, ""));
-  for (const v of values) select.add(typeof v === "string" ? new Option(v, v) : new Option(v.label, v.value));
+  for (const v of values) select.add(typeof v === "string" ? new Option(v.replace(/^own:/, "★ "), v) : new Option(v.label, v.value));
   if (selected !== undefined && [...select.options].some(o => o.value === selected)) select.value = selected;
 }
 function fmtTime(s) { const m = Math.round(s / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; }
@@ -41,6 +41,7 @@ function openTab(name) {
   }
   history.replaceState(null, "", `#${name}`);
   if (name === "files") loadFiles();
+  if (name === "presets") { loadOwn().catch(ownError); loadDefaults().catch(defError); }
   poll();
 }
 Object.keys(TABS).forEach((name, i, all) => {
@@ -71,11 +72,12 @@ async function loadMeta() {
   show("logout-btn", c.own);
   $("mw-fav").disabled = !c.logged_in;
   loadFilaments();
-  if (!$("files").hidden) loadFiles();
   fill($("printer"), meta.printers.map(p => ({ value: p.serial, label: p.name })), meta.settings.printer);
   fill($("bed"), meta.bed_types, "", t("Default"));
   fill($("machine"), await api("api/presets?type=machine"), meta.settings.machine);
   if (!meta.settings.machine) selectMachine();
+  if (!$("files").hidden) loadFiles();
+  if (!$("presets").hidden) loadDefaults().catch(defError);
   await loadPresets();
 }
 
@@ -160,7 +162,7 @@ function showModel(info) {
   $("model-info").innerHTML = `<b>${esc(info.file)}</b>` + (info.kind === "3mf"
     ? ` <span class="muted">${esc(info.machine)} · ${t("{n} plate(s)", { n: info.plates })}</span> ${info.filaments.map(f => swatch(f.color)).join(" ")}` : "");
   $("copies").value = 1;
-  tweaks = {};
+  jobTweaks.set({});
   const plates = info.model_plates || info.plate_names.map((_, i) => i + 1);  // stored files can miss the model of a plate
   $("plates").rendered = null;
   render($("plates"), info.plates < 2 ? "" : info.plate_names.map((name, i) => !plates.includes(i + 1) ? "" : `<label class="chip">
@@ -276,68 +278,172 @@ const TWEAKS = {
   bottom_shell_layers: "Bottom layers", brim_type: "Brim", brim_width: "Brim width (mm)", raft_layers: "Raft layers",
   seam_position: "Seam", ironing_type: "Ironing", fuzzy_skin: "Fuzzy skin", spiral_mode: "Vase mode", print_sequence: "Print sequence" };
 const TWEAKS_VISIBLE = 7;  // the others are collapsed
-let tweaks = {}, tweakSpec = {}, tweakRequest = 0;
-
-const tweakValue = key => tweaks[key] ?? tweakSpec[key].value;
-function tweakUsed(key) {
-  if (tweakValue("spiral_mode") === "1" && ["enable_support", "wall_loops", "sparse_infill_density", "sparse_infill_pattern", "top_shell_layers"].includes(key)) return false;
-  if (key.startsWith("support_")) return tweakUsed("enable_support") && tweakValue("enable_support") === "1";
-  return key !== "brim_width" || tweakValue("brim_type") === "outer_only";
-}
-function usedTweaks() { return Object.fromEntries(Object.entries(tweaks).filter(([key]) => tweakUsed(key))); }
-async function loadTweaks() {
-  if (!model) return;
-  const id = ++tweakRequest;
-  const spec = await api(`api/tweaks?${new URLSearchParams({ file_id: model.file_id, machine: $("machine").value, process: $("process").value })}`);
-  if (id !== tweakRequest) return;
-  tweakSpec = spec;
-  const name = (key, v) => t({ 0: "Off", 1: "On" }[typeof spec[key].rule[0] === "string" && v] || v);
-  const field = key => {
-    const { value, rule } = spec[key], attributes = `id="tweak-${key}" data-tweak="${key}"`;
-    return `<div><label for="tweak-${key}">${t(TWEAKS[key])}</label>` + (typeof rule[0] === "string"
-      ? `<select ${attributes}><option value="">${esc(t("Preset: {value}", { value: name(key, value) }))}</option>` +
-        rule.map(v => `<option value="${esc(v)}">${esc(name(key, v))}</option>`).join("") + `</select>`
-      : `<input type="number" ${attributes} min="${rule[0]}" max="${rule[1]}" step="${rule[2]}" placeholder="${esc(value)}">`) + `</div>`;
-  };
-  const keys = Object.keys(TWEAKS);
-  $("tweaks").innerHTML = keys.slice(0, TWEAKS_VISIBLE).map(field).join("");
-  $("tweaks-more").innerHTML = keys.slice(TWEAKS_VISIBLE).map(field).join("");
-  document.querySelectorAll("[data-tweak]").forEach(e => {
-    e.value = tweaks[e.dataset.tweak] ?? "";
-    e.onchange = () => {
-      if (e.value === "") delete tweaks[e.dataset.tweak]; else tweaks[e.dataset.tweak] = e.value;
-      updateTweaks();
+const TWEAK_SWITCHES = ["enable_support", "support_on_build_plate_only", "spiral_mode"];
+const tweakName = (key, v) => t(TWEAK_SWITCHES.includes(key) ? { 0: "Off", 1: "On" }[v] || v : v);
+// Fields for the settings in #<id> and #<id>-more; query() returns the parameters of api/tweaks, or null for nothing to show.
+function tweakForm(id, query) {
+  let values = {}, spec = {}, request = 0;
+  const fields = () => [...document.querySelectorAll(`[data-tweaks="${id}"]`)];
+  const value = key => values[key] ?? spec[key].value;
+  function used(key) {
+    if (value("spiral_mode") === "1" && ["enable_support", "wall_loops", "sparse_infill_density", "sparse_infill_pattern", "top_shell_layers"].includes(key)) return false;
+    if (key.startsWith("support_")) return used("enable_support") && value("enable_support") === "1";
+    return key !== "brim_width" || value("brim_type") === "outer_only";
+  }
+  function update() {
+    fields().forEach(e => {
+      e.parentElement.classList.toggle("hidden", !used(e.dataset.tweak));
+      e.parentElement.classList.toggle("changed", e.dataset.tweak in values);
+    });
+    show(`${id}-reset`, Object.keys(values).length);
+    $(`${id}-hint`).textContent = value("spiral_mode") === "1" ? t("Vase mode prints one wall without infill, top layers and supports.") : "";
+  }
+  async function load() {
+    const q = query(), current = ++request;
+    if (!q) return;
+    const result = await api(`api/tweaks?${new URLSearchParams(q)}`);
+    if (current !== request) return;
+    spec = result;
+    const field = key => {
+      const { value, rule } = spec[key], attributes = `id="${id}-${key}" data-tweaks="${id}" data-tweak="${key}"`;
+      return `<div><label for="${id}-${key}">${t(TWEAKS[key])}</label>` + (typeof rule[0] === "string"
+        ? `<select ${attributes}><option value="">${esc(t("Preset: {value}", { value: tweakName(key, value) }))}</option>` +
+          rule.map(v => `<option value="${esc(v)}">${esc(tweakName(key, v))}</option>`).join("") + `</select>`
+        : `<input type="number" ${attributes} min="${rule[0]}" max="${rule[1]}" step="${rule[2]}" placeholder="${esc(value)}">`) + `</div>`;
     };
-  });
-  updateTweaks();
+    const keys = Object.keys(TWEAKS);
+    $(id).innerHTML = keys.slice(0, TWEAKS_VISIBLE).map(field).join("");
+    $(`${id}-more`).innerHTML = keys.slice(TWEAKS_VISIBLE).map(field).join("");
+    fields().forEach(e => {
+      e.value = values[e.dataset.tweak] ?? "";
+      e.onchange = () => {
+        if (e.value === "") delete values[e.dataset.tweak]; else values[e.dataset.tweak] = e.value;
+        update();
+      };
+    });
+    update();
+  }
+  $(`${id}-reset`).onclick = () => { values = {}; load().catch(showError); };
+  return {
+    load,
+    set(changes) { values = { ...changes }; },
+    used: () => Object.fromEntries(Object.entries(values).filter(([key]) => used(key))),
+    valid() {  // shows the first wrong value
+      const invalid = fields().find(e => used(e.dataset.tweak) && !e.checkValidity());
+      if (invalid?.closest("details")) invalid.closest("details").open = true;
+      invalid?.reportValidity();
+      return !invalid;
+    },
+  };
 }
-function updateTweaks() {
-  document.querySelectorAll("[data-tweak]").forEach(e => {
-    const key = e.dataset.tweak;
-    e.parentElement.classList.toggle("hidden", !tweakUsed(key));
-    e.parentElement.classList.toggle("changed", key in tweaks);
-  });
-  show("tweaks-reset", Object.keys(tweaks).length);
-  $("tweaks-hint").textContent = tweakValue("spiral_mode") === "1" ? t("Vase mode prints one wall without infill, top layers and supports.") : "";
+const jobTweaks = tweakForm("tweaks", () => model && { file_id: model.file_id, machine: $("machine").value, process: $("process").value });
+const loadTweaks = jobTweaks.load;
+
+// --- defaults and own presets ---
+
+const defError = err => showError(err, "def-error");
+async function loadDefaults(machine = meta.settings?.machine || $("machine").value, chosen = meta.settings || {}) {
+  if (!meta.printers) return;  // loadMeta calls again
+  fill($("def-printer"), meta.printers.map(p => ({ value: p.serial, label: p.name })), chosen.printer);
+  fill($("def-machine"), [...$("machine").options].map(o => o.value), machine);
+  const lists = await Promise.all(["process", "filament"].map(type => api(`api/presets?${new URLSearchParams({ type, machine: $("def-machine").value })}`)));
+  fill($("def-process"), lists[0], chosen.process, t("No default"));
+  fill($("def-filament"), lists[1], chosen.filament, t("No default"));
 }
-$("tweaks-reset").onclick = () => { tweaks = {}; loadTweaks().catch(showError); };
+const defChosen = () => Object.fromEntries(["printer", "machine", "process", "filament"].map(k => [k, $(`def-${k}`).value]));
+$("def-machine").onchange = () => loadDefaults($("def-machine").value, defChosen()).catch(defError);
+$("def-form").onsubmit = async e => {
+  e.preventDefault();
+  defError("");
+  try {
+    meta.settings = await api("api/settings", { json: defChosen() });
+    if (!model) {  // choices for a loaded model stay
+      $("printer").value = meta.settings.printer;
+      $("machine").value = meta.settings.machine;
+      await loadPresets();
+    }
+    $("def-save").textContent = t("Saved.");
+    setTimeout(() => { $("def-save").textContent = t("Save as defaults"); }, 2000);
+  } catch (err) { defError(err); }
+};
+
+let ownPresets = [], ownOld = "";
+const ownTweaks = tweakForm("own-tweaks", () => $("own-base").value && { machine: $("own-machine").value, process: $("own-base").value });
+async function loadOwn() {
+  ownPresets = await api("api/own-presets");
+  $("own-list").innerHTML = ownPresets.map((p, i) => `<div class="item"><div><b>${esc(p.name)}</b><div class="muted">${esc(t("Based on {base}", { base: p.base }))}</div>
+    ${facts(...Object.entries(p.changes).map(([k, v]) => `${esc(t(TWEAKS[k]))}: ${esc(tweakName(k, v))}`))}</div>
+    <span class="buttons"><button class="secondary" data-edit="${i}">${t("Edit")}</button><button class="secondary" data-delete="${i}">${t("Delete")}</button></span></div>`).join("")
+    || `<p class="muted">${t("No own presets yet.")}</p>`;
+}
+async function loadBases(selected) {
+  const list = await api(`api/presets?type=process&machine=${encodeURIComponent($("own-machine").value)}`);
+  const bases = list.filter(p => !p.startsWith("own:"));
+  fill($("own-base"), bases, [selected, $("process").value, meta.settings.process, bases.find(b => b.startsWith("0.20mm Standard"))].find(b => bases.includes(b)));
+  await ownTweaks.load();
+}
+async function editOwn(preset) {
+  showError("", "own-error");
+  ownOld = preset?.name || "";
+  $("own-title").textContent = t(preset ? "Edit preset" : "New preset");
+  $("own-name").value = ownOld;
+  fill($("own-machine"), [...$("machine").options].map(o => o.value), preset?.machine || $("machine").value);
+  ownTweaks.set(preset?.changes || {});
+  show("own-edit", true);
+  $("own-edit").scrollIntoView({ block: "nearest" });
+  $("own-name").focus();
+  await loadBases(preset?.base);
+}
+// The choice in the print tab: same selection with the new list.
+async function ownChanged(renamed) {
+  await loadOwn();
+  meta.settings = (await api("api/meta")).settings;
+  await loadDefaults();
+  const selected = $("process").value === `own:${ownOld}` && ownOld ? renamed : $("process").value;
+  fill($("process"), await api(`api/presets?type=process&machine=${encodeURIComponent($("machine").value)}`), selected, model?.kind === "3mf" ? t("From 3MF") : undefined);
+  summarize();
+  await loadTweaks();
+}
+const ownError = err => showError(err, "own-error");
+$("own-new").onclick = () => editOwn().catch(ownError);
+$("own-cancel").onclick = () => show("own-edit", false);
+$("own-machine").onchange = () => loadBases($("own-base").value).catch(ownError);
+$("own-base").onchange = () => ownTweaks.load().catch(ownError);
+$("own-list").onclick = async e => {
+  const { edit, delete: remove } = e.target.dataset, preset = ownPresets[edit ?? remove];
+  if (!preset) return;
+  try {
+    if (edit) return await editOwn(preset);
+    if (!confirm(t("Delete the preset {name}?", preset))) return;
+    await api(`api/own-presets?${new URLSearchParams({ name: preset.name })}`, { method: "DELETE" });
+    show("own-edit", false);
+    ownOld = preset.name;
+    await ownChanged(meta.settings.process);
+  } catch (err) { ownError(err); }
+};
+$("own-form").onsubmit = async e => {
+  e.preventDefault();
+  showError("", "own-error");
+  if (!ownTweaks.valid()) return;
+  const name = $("own-name").value.trim();
+  try {
+    await api("api/own-presets", { json: { old: ownOld, name, machine: $("own-machine").value, base: $("own-base").value, tweaks: ownTweaks.used() } });
+    show("own-edit", false);
+    await ownChanged(`own:${name}`);
+  } catch (err) { ownError(err); }
+};
 
 // --- slice jobs ---
 
 document.querySelectorAll("[data-submit]").forEach(button => button.onclick = async () => {
   showError("");
-  const invalid = [...document.querySelectorAll("[data-tweak]")].find(e => tweakUsed(e.dataset.tweak) && !e.checkValidity());
-  if (invalid) {
-    if (invalid.closest("details")) invalid.closest("details").open = true;
-    invalid.reportValidity();
-    return;
-  }
+  if (!jobTweaks.valid()) return;
   button.disabled = true;
   try {
     await api("api/jobs", { json: {
       file_id: model.file_id, printer: $("printer").value, machine: $("machine").value, process: $("process").value,
       filaments: filamentRefs(), bed_type: $("bed").value, plate, copies: +$("copies").value, print: button.dataset.submit, mapping,
-      tweaks: usedTweaks(),
+      tweaks: jobTweaks.used(),
       options: Object.fromEntries(OPTIONS.map(k => [k, $(`opt-${k}`).checked])),
     } });
     openTab("pipeline");

@@ -104,6 +104,7 @@ class FakePrinterFtps:
 class FakeSupervisor:
     def __init__(self, cache_root: Path):
         self.cache_root = cache_root
+        self.refuse_prints = False
         self.prints = []
         self.websockets = []
         self.resources = []
@@ -216,6 +217,8 @@ class FakeSupervisor:
         if (service == "extrude_retract") != ("return_response" in request.query):
             return web.json_response({"message": "return_response"}, status=400)  # as Home Assistant
         if service == "print_project_file":
+            if self.refuse_prints:
+                return web.json_response({"message": "refused"}, status=500)
             self.prints.append(body)
         elif domain == "notify":
             if service != "mobile_app_test":
@@ -370,6 +373,55 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
                                                           "tweaks": bad})
             self.assertEqual(r.status, 400, bad)
 
+    async def test_own_presets(self):
+        machine, url = "Bambu Lab P1S 0.4 nozzle", "/api/own-presets"
+
+        async def save(**body):
+            body = {"name": "Strong", "machine": machine, "base": "0.20mm Standard @BBL X1C", "tweaks": {"wall_loops": "5"}} | body
+            return (await self.client.post(url, json=body)).status
+
+        async def processes(**query):
+            return await (await self.client.get("/api/presets", params={"type": "process", **query})).json()
+
+        for bad in ({"name": " "}, {"name": "a;b"}, {"tweaks": {"wall_loops": "0"}}, {"base": "missing"}, {"base": "own:Strong"}):
+            self.assertEqual(await save(**bad), 400, bad)
+        self.assertEqual(await save(name="Unchanged", tweaks={}), 200)
+        self.assertEqual((await (await self.client.get("/api/tweaks", params={"machine": machine, "process": "own:Unchanged"})).json())["wall_loops"]["value"], "2")
+        self.assertEqual((await self.client.delete(url, params={"name": "Unchanged"})).status, 200)
+        self.assertEqual(await save(tweaks={"wall_loops": "5", "sparse_infill_density": "100"}), 200)
+        self.assertEqual(await save(), 400)  # name exists
+        self.assertEqual((await (await self.client.get(url)).json())[0]["changes"], {"wall_loops": "5", "sparse_infill_density": "100"})
+        self.assertIn("own:Strong", await processes(machine=machine))
+        self.assertNotIn("own:Strong", await processes(machine="Bambu Lab A1 mini 0.4 nozzle"))
+
+        info = await self.upload("cube.stl", cube_stl(20).encode())
+        spec = await (await self.client.get("/api/tweaks", params={"file_id": info["file_id"], "machine": machine, "process": "own:Strong"})).json()
+        self.assertEqual((spec["wall_loops"]["value"], spec["sparse_infill_pattern"]["value"]), ("5", "zig-zag"))
+        job = await self.run_job({"file_id": info["file_id"], "printer": SERIAL, "machine": machine, "process": "own:Strong", "print": "",
+                                  "mapping": [1], "tweaks": {"top_shell_layers": "7"}, "filaments": ["Bambu PLA Basic @BBL P1S 0.4 nozzle"]})
+        self.assertEqual(job["state"], "done", job["message"])
+        app = self.webapp[self.main.APP]
+        gcode = zipfile.ZipFile(app.jobs[job["id"]]["output"]).read("Metadata/plate_1.gcode").decode()
+        for line in ("wall_loops = 5", "sparse_infill_density = 100%", "top_shell_layers = 7"):
+            self.assertIn(f"\n; {line}\n", gcode)
+
+        await self.client.post("/api/settings", json={"process": "own:Strong"})
+        self.assertEqual(await save(old="Strong", name="Stronger"), 200)
+        self.assertEqual((app.settings["process"], list(self.main.App().own)), ("own:Stronger", ["Stronger"]))  # kept after a restart
+
+        async def cloud_presets():
+            return {"print": [{"name": "Mine", "setting_id": "1"}]}
+
+        async def chain(setting_id, group):
+            return {"name": "Mine", "inherits": "0.20mm Standard @BBL X1C", "wall_loops": "3", "top_shell_layers": "9"}, {}
+        with mock.patch.object(app, "cloud_presets", cloud_presets), mock.patch.object(app.cloud, "preset_chain", chain):
+            self.assertEqual(await save(name="On cloud", base="cloud:Mine"), 200)
+            config = json.loads((await app.write_preset("process", "own:On cloud", self.root / "p.json")).read_text())
+        self.assertEqual((config["wall_loops"], config["top_shell_layers"], config["inherits"]), ("5", "9", "0.20mm Standard @BBL X1C"))
+
+        self.assertEqual((await self.client.delete(url, params={"name": "Stronger"})).status, 200)
+        self.assertEqual((app.settings["process"], list(app.own)), ("", ["On cloud"]))
+
     async def test_changed_settings_replace_values_of_parts(self):
         stl = await self.upload("cube.stl", cube_stl(20).encode())
         job, _ = await self.slice_with(stl, {})
@@ -491,6 +543,40 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.post(f"/api/pipeline/{SERIAL}/release")).status, 200)
         while not self.supervisor.prints:
             await asyncio.sleep(0.01)
+
+    async def test_failed_start_can_be_repeated_or_removed(self):
+        source = self.root / "x.gcode.3mf"
+        source.write_bytes(b"x")
+        item = {"name": "x", "plate": 1, "objects": 1, "prediction_s": 1, "weight_g": 1, "use_ams": False, "ams_mapping": "0", "options": {}}
+        await self.pipeline.add(SERIAL, source, [item], {})
+        uploads = []
+
+        async def upload(printer, local, name, on_progress):
+            uploads.append(name)
+            return "ftps"
+
+        async def release():
+            status = (await self.client.post(f"/api/pipeline/{SERIAL}/release")).status
+            await asyncio.gather(*self.pipeline.tasks)
+            return status
+
+        self.supervisor.refuse_prints = True
+        with mock.patch.object(ha, "upload", upload):
+            self.assertEqual(await release(), 200)
+            state = await self.queue()
+            self.assertEqual((state["state"], state["current"], len(state["items"])), ("halted", None, 1))
+            self.assertIn("print start failed", state["error"])
+            self.supervisor.status = "running"  # repeated with the same checks as every start
+            self.assertEqual(await release(), 400)
+            self.supervisor.status = "idle"
+            self.assertEqual((await release(), len(uploads)), (200, 1))  # file is still on the printer
+            self.assertEqual((await release(), len(uploads)), (200, 2))  # failed with it: sent again
+            self.supervisor.refuse_prints = False
+            answers = await asyncio.gather(*(self.client.post(f"/api/pipeline/{SERIAL}/release") for _ in range(2)))
+            self.assertEqual(sorted(r.status for r in answers), [200, 400])  # two taps start one print
+            await asyncio.gather(*self.pipeline.tasks)
+        self.assertEqual((len(self.supervisor.prints), len(uploads)), (1, 2))
+        self.assertEqual((await self.queue())["current"]["state"], "printing")
 
     async def test_jobs_survive_restart_and_can_be_deleted(self):
         info = await self.upload("cube.stl", cube_stl(20).encode())
@@ -898,6 +984,10 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         await p._save(SERIAL)
         state = Pipeline(directory, changed).state(SERIAL)
         self.assertEqual((state["state"], len(state["items"])), ("halted", 1))
+        q["current"] = dict(q["items"].pop(0) if q["items"] else q["current"], state="start_failed")  # saved by an older version
+        await p._save(SERIAL)
+        state = Pipeline(directory, changed).state(SERIAL)
+        self.assertEqual((state["state"], state["current"], len(state["items"])), ("halted", None, 1))
 
     async def test_stl_slice_and_print(self):
         meta = await (await self.client.get("/api/meta")).json()

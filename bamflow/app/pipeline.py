@@ -34,6 +34,8 @@ class Pipeline:
         for q in self.queues.values():
             if q["current"] and q["current"]["state"] == "uploading":
                 self._halt(q, "app restarted during the print start, check the printer")
+            elif q["current"] and q["current"]["state"] == "start_failed":  # saved by 0.3.21 and older, blocked the pipeline
+                self._halt(q, q["error"] or "print start failed")
 
     def _queue(self, serial: str) -> dict:
         return self.queues.setdefault(serial, {"items": [], "current": None, "error": ""})
@@ -122,19 +124,6 @@ class Pipeline:
         status = await ha.print_status(serial)
         q = self._queue(serial)
 
-        # Resume a previously failed start (file already on printer).
-        if q["current"] and q["current"].get("state") == "start_failed":
-            item = q["current"]
-            if not confirmed:
-                used = ha.used_trays(item, await ha.trays(serial))
-                ha.check_materials(used)
-            q["error"] = ""
-            log.info("%s: retrying print start for %s", printer["name"], item["name"])
-            task = asyncio.create_task(self._start(serial, printer, item))
-            self.tasks.add(task)
-            task.add_done_callback(self.tasks.discard)
-            return
-
         if q["current"]:
             raise ha.PrinterError("a print of the pipeline is still running")
         if not q["items"]:
@@ -161,28 +150,25 @@ class Pipeline:
 
     async def _start(self, serial: str, printer: dict, item: dict) -> None:
         q = self._queue(serial)
+        uploaded = None
         try:
             # Size in front as in the cache of ha-bambulab, which otherwise fails to rename *.gcode.3mf and shows no picture.
             size = self.file(item).stat().st_size
             name = f"{size}-{item['name']}_{item['id'][:6]}.gcode.3mf"
-            # If file already uploaded from a previous failed attempt, reuse it.
+            # Only the start failed before: the file is still on the printer.
             if "uploaded_name" not in item:
                 item["upload"] = await ha.upload(printer, self.file(item), name, lambda percent: item.update(progress=percent))
-                item["uploaded_name"] = name
+                uploaded = name
             else:
-                name = item["uploaded_name"]
+                name, uploaded = item.pop("uploaded_name"), None  # used once: if it fails again, the file is sent again
                 item["upload"] = "reused"
             await ha.start_print(printer, name, item["plate"], item["use_ams"], item["ams_mapping"], item["options"])
             item.update(state="printing", started=time.time())
             log.info("%s: print sent (upload: %s)", printer["name"], item["upload"])
         except Exception as err:
-            # Upload succeeded but start failed: keep item as current, mark for retry.
-            if "uploaded_name" in item:
-                item.update(state="start_failed", error=str(err))
-                q["error"] = f"print start failed: {err} (file on printer, will retry)"
-                log.warning("%s: print start failed, file kept on printer: %s", printer["name"], err)
-            else:
-                self._halt(q, f"print start failed: {err}")
+            if uploaded:
+                item["uploaded_name"] = uploaded
+            self._halt(q, f"print start failed: {err}")
         await self._save(serial)
 
     async def poll(self) -> None:

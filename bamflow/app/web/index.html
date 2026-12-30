@@ -14,6 +14,7 @@
     <button role="tab" id="tab-print" aria-controls="print" data-t>Print</button>
     <button role="tab" id="tab-pipeline" aria-controls="pipeline-page"><span data-t>Pipeline</span> <span id="badge" class="badge hidden"></span></button>
     <button role="tab" id="tab-filament" aria-controls="filament" data-t>Filament</button>
+    <button role="tab" id="tab-presets" aria-controls="presets" data-t>Presets</button>
     <button role="tab" id="tab-files" aria-controls="files" data-t>Files</button>
     <button role="tab" id="tab-account" aria-controls="account" data-t>Account</button>
     <button role="tab" id="tab-log" aria-controls="log" data-t>Log</button>
@@ -120,6 +121,45 @@
       <p id="spool-status" class="muted"></p>
       <div id="spools" class="cards"></div>
       <button id="spool-btn" class="secondary" data-t>Refresh</button>
+    </section>
+  </div>
+
+  <div role="tabpanel" id="presets" aria-labelledby="tab-presets" hidden>
+    <section>
+      <h2 data-t>Defaults</h2>
+      <p class="muted" data-t>Selected for every new STL. A 3MF keeps its own process and filament.</p>
+      <form id="def-form">
+        <div class="row">
+          <div><label for="def-printer" data-t>Printer</label><select id="def-printer"></select></div>
+          <div><label for="def-machine" data-t>Machine preset</label><select id="def-machine"></select></div>
+          <div><label for="def-process" data-t>Process preset</label><select id="def-process"></select></div>
+          <div><label for="def-filament" data-t>Filament preset</label><select id="def-filament"></select></div>
+        </div>
+        <p id="def-error" class="err" role="alert"></p>
+        <button id="def-save" data-t>Save as defaults</button>
+      </form>
+    </section>
+    <section>
+      <div class="head"><h2 data-t>Own presets</h2><button id="own-new" class="secondary" data-t>New preset</button></div>
+      <p class="muted" data-t>Slice settings to choose as process preset (★) for any model.</p>
+      <div id="own-list"></div>
+    </section>
+    <p id="own-error" class="err" role="alert"></p>
+    <section id="own-edit" class="hidden">
+      <div class="head"><h2 id="own-title"></h2><button id="own-tweaks-reset" class="secondary hidden" data-t>Reset</button></div>
+      <form id="own-form">
+        <div class="row">
+          <div><label for="own-name" data-t>Name</label><input id="own-name" maxlength="60" required></div>
+          <div><label for="own-machine" data-t>Machine preset</label><select id="own-machine"></select></div>
+          <div><label for="own-base" data-t>Base preset</label><select id="own-base"></select></div>
+        </div>
+        <p class="muted" data-t>Empty fields keep the value of the base preset.</p>
+        <div id="own-tweaks" class="row"></div>
+        <details open><summary data-t>Quality, adhesion, special modes</summary><div id="own-tweaks-more" class="row"></div></details>
+        <p id="own-tweaks-hint" class="muted" role="status"></p>
+        <button data-t>Save preset</button>
+        <button type="button" id="own-cancel" class="secondary" data-t>Cancel</button>
+      </form>
     </section>
   </div>
 

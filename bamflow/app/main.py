@@ -30,6 +30,7 @@ INGRESS_IP = "172.30.32.2"
 MAX_COPIES = 50
 NO_SLICER = "no slicer on this computer: enter a slicer service in the configuration of the app"
 CLOUD = "cloud:"  # preset reference prefix for synced presets; system presets are referenced by name
+OWN = "own:"  # process presets made in BamFlow: a base preset with changes
 BED_TYPES = ["Cool Plate", "Engineering Plate", "High Temp Plate", "Textured PEI Plate", "Supertack Plate"]
 log = logging.getLogger(__name__)
 
@@ -48,6 +49,7 @@ class App:
         self.remote = RemoteSlicer(url, options.get("slicer_key") or "") if url else None
         self.cloud = BambuCloud(DATA / "cloud.json", ha.cloud_account_sync)
         self.settings = _read_json(DATA / "settings.json")
+        self.own: dict[str, dict] = _read_json(DATA / "presets.json")
         self.jobs: dict[str, dict] = self.load_jobs()
         self.queue: asyncio.Queue = asyncio.Queue()
         self.downloads: dict[str, int] = {}  # MakerWorld downloads in percent
@@ -76,10 +78,15 @@ class App:
         refs = self.profiles.names(ptype, system_machine)
         group = next(g for g, t in CLOUD_TYPES.items() if t == ptype)
         cloud = [CLOUD + p["name"] for p in (await self.cloud_presets()).get(group, [])]
-        return cloud + refs
+        own = [OWN + name for name, p in self.own.items() if not system_machine or p["base"] in cloud + refs] if ptype == "process" else []
+        return own + cloud + refs
 
     async def load_preset(self, ptype: str, ref: str) -> tuple[dict, dict]:
         """Raw preset data and its user-preset parents."""
+        if ref.startswith(OWN):
+            if ptype != "process" or ref[len(OWN):] not in self.own:
+                raise ValueError(f"own preset not found: {ref[len(OWN):]}")
+            return await self.own_preset(self.own[ref[len(OWN):]])
         if not ref.startswith(CLOUD):
             return self.profiles.raw(ptype, ref), {}
         group = next(g for g, t in CLOUD_TYPES.items() if t == ptype)
@@ -89,8 +96,35 @@ class App:
             raise CloudError(f"synced {ptype} preset not found: {name}")
         return await self.cloud.preset_chain(entry["setting_id"], group)
 
+    async def own_preset(self, preset: dict) -> tuple[dict, dict]:
+        base, user = await self.load_preset("process", preset["base"])
+        changes = tweaks.complete(preset["changes"], tweaks.DEFAULTS | self.profiles.flatten("process", base, user))
+        parent = preset["base"].removeprefix(CLOUD)
+        if preset["base"].startswith(CLOUD):
+            user = user | {parent: base}
+        return {"name": preset["name"], "from": "User", "inherits": parent} | changes, user
+
+    async def save_own(self, old: str, preset: dict) -> None:
+        name = preset["name"]
+        if name != old and name in self.own:
+            raise ValueError("a preset with this name exists")
+        await self.own_preset(preset)  # the base must exist
+        own = {k: v for k, v in self.own.items() if k != old} | {name: preset}
+        await self.store_own(own, old, OWN + name)
+
+    async def delete_own(self, name: str) -> None:
+        await self.store_own({k: v for k, v in self.own.items() if k != name}, name, "")
+
+    async def store_own(self, own: dict[str, dict], old: str, ref: str) -> None:
+        self.own = dict(sorted(own.items()))
+        _write_json(DATA / "presets.json", self.own)
+        if old and self.settings.get("process") == OWN + old:  # the default follows a new name
+            self.settings["process"] = ref
+            _write_json(DATA / "settings.json", self.settings)
+        await self.publish_selects()
+
     async def system_name(self, ptype: str, ref: str) -> str:
-        if not ref.startswith(CLOUD):
+        if not ref.startswith((CLOUD, OWN)):
             return ref
         data, user = await self.load_preset(ptype, ref)
         return self.profiles.system_parent(data, user)
@@ -539,15 +573,46 @@ async def filament_types(request):
 
 @routes.get("/api/tweaks")
 async def tweak_settings(request):
-    """Changeable process settings with their value for a model and preset."""
+    """Changeable process settings with their value for a model and preset, or only for a preset."""
     app: App = request.app[APP]
-    src = _upload_path(request.query["file_id"])
     machine_sys = await app.system_name("machine", request.query["machine"])
-    values = await app.process_settings(src, slicer.project_info(src), request.query.get("process") or None, machine_sys)
+    if request.query.get("file_id"):
+        src = _upload_path(request.query["file_id"])
+        values = await app.process_settings(src, slicer.project_info(src), request.query.get("process") or None, machine_sys)
+    else:
+        values = tweaks.DEFAULTS | app.profiles.flatten("process", *await app.load_preset("process", request.query["process"]))
     return web.json_response({
         key: {"value": str(values.get(key, "")).removesuffix("%"), "rule": rule}
         for key, rule in tweaks.spec(app.profiles.resolve("machine", machine_sys)).items()
     })
+
+
+@routes.get("/api/own-presets")
+async def own_presets(request):
+    presets = request.app[APP].own.values()
+    return web.json_response([dict(p, changes={k: v.removesuffix("%") for k, v in p["changes"].items()}) for p in presets])
+
+
+@routes.post("/api/own-presets")
+async def save_own_preset(request):
+    """Create a process preset, or change the one named "old"."""
+    app: App = request.app[APP]
+    body = await request.json()
+    name = str(body.get("name") or "").strip()
+    if not re.fullmatch(r"[^\x00-\x1f\"\\/;<>]{1,60}", name):
+        raise ValueError("invalid preset name")
+    if body["base"].startswith(OWN):
+        raise ValueError("an own preset cannot be the base")
+    machine_sys = await app.system_name("machine", body["machine"])
+    changes = tweaks.parse(body.get("tweaks") or {}, app.profiles.resolve("machine", machine_sys))
+    await app.save_own(str(body.get("old") or ""), {"name": name, "machine": body["machine"], "base": body["base"], "changes": changes})
+    return web.json_response({"status": "ok"})
+
+
+@routes.delete("/api/own-presets")
+async def delete_own_preset(request):
+    await request.app[APP].delete_own(request.query["name"])
+    return web.json_response({"status": "ok"})
 
 
 @routes.post("/api/settings")
