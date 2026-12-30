@@ -17,7 +17,7 @@ from pathlib import Path
 
 import aiohttp
 
-from .ha_api import DOMAIN, find_printer_devices, get_config_entries, get_devices, get_entities, _supervisor_url
+from .ha_api import DOMAIN, find_printer_devices, get_devices, get_entities, _supervisor_url
 
 STORAGE = Path(os.environ.get("HA_STORAGE", "/homeassistant/.storage"))
 CACHE_ROOT = Path(os.environ.get("HA_CACHE_ROOT", "/media/ha-bambulab"))  # ha-bambulab file cache (v3.x): <media>/ha-bambulab/<serial>/prints
@@ -78,74 +78,36 @@ def _storage(name: str) -> dict:
     return json.loads((STORAGE / name).read_text())["data"]
 
 
+def _config_entries() -> list[dict]:
+    """HA's API strips config entry data/options (serial, host, access_code), so read them from .storage."""
+    return _storage("core.config_entries")["entries"]
+
+
 def _headers() -> dict:
     return {"Authorization": f"Bearer {os.environ.get('SUPERVISOR_TOKEN', '')}"}
 
 
 async def printers() -> list[dict]:
     """Printers configured in ha-bambulab, with host, access code and HA device id."""
-    entries = await get_config_entries(DOMAIN)
+    entries = [e for e in _config_entries() if e["domain"] == DOMAIN and not e.get("disabled_by")]
     devices = await get_devices()
     return find_printer_devices(entries, devices)
 
 
 def printers_sync() -> list[dict]:
-    """Sync wrapper for printers() — for callers that can't await.
-    Falls back to storage if called from within an event loop (e.g. tests)."""
-    try:
-        # Check if we're already in an event loop first
-        asyncio.get_running_loop()
-        # Already in event loop - fall back to storage
-        devices = _storage("core.device_registry")["devices"]
-        result = []
-        for entry in _storage("core.config_entries")["entries"]:
-            serial = entry.get("data", {}).get("serial")
-            if entry["domain"] != DOMAIN or not serial or entry.get("disabled_by"):
-                continue
-            device = next((d for d in devices if [DOMAIN, serial] in d.get("identifiers", [])), None)
-            if device is None:
-                continue
-            opts = entry.get("options", {})
-            result.append({
-                "serial": serial,
-                "device_type": entry["data"].get("device_type", ""),
-                "name": device.get("name_by_user") or opts.get("name") or device.get("name") or serial,
-                "device_id": device["id"],
-                "host": opts.get("host", ""),
-                "access_code": opts.get("access_code", ""),
-            })
-        return result
-    except RuntimeError:
-        # No event loop running - safe to use asyncio.run()
-        return asyncio.run(printers())
-
-
-async def cloud_account() -> dict:
-    """Bambu login stored by ha-bambulab, {} if it is set up for LAN only."""
-    entries = await get_config_entries(DOMAIN)
-    for entry in entries:
-        opts = {**entry.get("data", {}), **entry.get("options", {})}
-        if not entry.get("disabled_by") and opts.get("auth_token"):
-            return {"token": opts["auth_token"], "email": opts.get("email", ""),
-                    "region": "china" if opts.get("region") == "China" else "global"}
-    return {}
+    """Sync variant for callers that can't await."""
+    entries = [e for e in _config_entries() if e["domain"] == DOMAIN and not e.get("disabled_by")]
+    return find_printer_devices(entries, _storage("core.device_registry")["devices"])
 
 
 def cloud_account_sync() -> dict:
-    """Sync wrapper for cloud_account() — for callers that can't await."""
-    # Check if we're already in an event loop first
-    try:
-        asyncio.get_running_loop()
-        # Already in event loop - use storage fallback directly
-        for entry in _storage("core.config_entries")["entries"]:
-            opts = {**entry.get("data", {}), **entry.get("options", {})}
-            if entry["domain"] == DOMAIN and not entry.get("disabled_by") and opts.get("auth_token"):
-                return {"token": opts["auth_token"], "email": opts.get("email", ""),
-                        "region": "china" if opts.get("region") == "China" else "global"}
-        return {}
-    except RuntimeError:
-        # No event loop running - safe to use asyncio.run()
-        return asyncio.run(cloud_account())
+    """Bambu login stored by ha-bambulab, {} if it is set up for LAN only."""
+    for entry in _config_entries():
+        opts = {**entry.get("data", {}), **entry.get("options", {})}
+        if entry["domain"] == DOMAIN and not entry.get("disabled_by") and opts.get("auth_token"):
+            return {"token": opts["auth_token"], "email": opts.get("email", ""),
+                    "region": "china" if opts.get("region") == "China" else "global"}
+    return {}
 
 
 def printer(serial: str) -> dict:

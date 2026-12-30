@@ -1,11 +1,10 @@
-"""HA Supervisor API wrappers — replaces direct .storage file reads."""
+"""HA Supervisor WebSocket API wrappers for device and entity registries."""
 
 import asyncio
 import logging
 import os
 from collections.abc import Callable
 from functools import wraps
-from pathlib import Path
 
 import aiohttp
 
@@ -19,10 +18,6 @@ def _supervisor_url() -> str:
 # Cache for registry data (TTL seconds)
 _REGISTRY_TTL = 60
 _registry_cache: dict[str, tuple[float, list[dict]]] = {}
-
-
-def _headers() -> dict:
-    return {"Authorization": f"Bearer {os.environ.get('SUPERVISOR_TOKEN', '')}"}
 
 
 def _cached(ttl: int = _REGISTRY_TTL):
@@ -43,56 +38,39 @@ def _cached(ttl: int = _REGISTRY_TTL):
     return decorator
 
 
-async def _get_json(session: aiohttp.ClientSession, url: str) -> list[dict] | dict | None:
+async def _ws_command(command: str, **fields) -> list[dict]:
+    """Run a Home Assistant WebSocket command and return its result."""
     try:
-        async with session.get(url, timeout=aiohttp.ClientTimeout(total=20)) as r:
-            if r.status == 200:
-                return await r.json()
-            log.warning("HA API %s: HTTP %s", url, r.status)
-    except (aiohttp.ClientError, asyncio.TimeoutError) as err:
-        log.warning("HA API %s: %s", url, err)
-    return None
-
-
-@_cached()
-async def get_config_entries(domain: str | None = None) -> list[dict]:
-    """All config entries, optionally filtered by domain."""
-    data = await _get_json(await _session(), f"{_supervisor_url()}/core/api/config/config_entries/entry")
-    if not data:
-        return []
-    entries = data.get("data", {}).get("entries", [])
-    if domain:
-        entries = [e for e in entries if e.get("domain") == domain]
-    return entries
+        async with aiohttp.ClientSession() as s, s.ws_connect(
+            f"{_supervisor_url()}/core/websocket", heartbeat=30,
+            timeout=aiohttp.ClientTimeout(total=20),
+        ) as ws:
+            await ws.receive_json()
+            await ws.send_json({"type": "auth", "access_token": os.environ.get("SUPERVISOR_TOKEN", "")})
+            await ws.receive_json()
+            await ws.send_json({"id": 1, "type": command, **fields})
+            async for message in ws:
+                data = message.json()
+                if data.get("id") == 1 and data.get("type") == "result":
+                    if not data.get("success"):
+                        log.warning("HA WS %s: %s", command, data.get("error"))
+                        return []
+                    return data.get("result") or []
+    except (aiohttp.ClientError, asyncio.TimeoutError, ValueError) as err:
+        log.warning("HA WS %s: %s", command, err)
+    return []
 
 
 @_cached()
 async def get_devices() -> list[dict]:
     """All devices from device registry."""
-    data = await _get_json(await _session(), f"{_supervisor_url()}/core/api/config/device_registry/list")
-    if not data:
-        return []
-    return data.get("data", {}).get("devices", [])
+    return await _ws_command("config/device_registry/list")
 
 
 @_cached()
 async def get_entities() -> list[dict]:
     """All entities from entity registry."""
-    data = await _get_json(await _session(), f"{_supervisor_url()}/core/api/config/entity_registry/list")
-    if not data:
-        return []
-    return data.get("data", {}).get("entities", [])
-
-
-async def get_entity_state(entity_id: str) -> dict | None:
-    """Single entity state (no caching, real-time)."""
-    data = await _get_json(await _session(), f"{_supervisor_url()}/core/api/states/{entity_id}")
-    return data
-
-
-async def _session() -> aiohttp.ClientSession:
-    """Create a new session with auth headers."""
-    return aiohttp.ClientSession(headers=_headers())
+    return await _ws_command("config/entity_registry/list")
 
 
 def find_printer_devices(entries: list[dict], devices: list[dict]) -> list[dict]:

@@ -56,9 +56,7 @@ class FakeSupervisor:
         self.camera = b"jpeg 1"
         self.status = "idle"
         self.sensors = {"nozzle_temp": "25", "target_nozzle_temp": "0", "bed_temp": "24"}
-        # Test data for HA API endpoints
-        self.entries = [{"entry_id": "e1", "domain": "bambu_lab", "title": "P1S", "data": {"serial": SERIAL, "device_type": "P1S"},
-                        "options": {"host": "192.0.2.10", "access_code": "12345678", "name": "Workshop P1S"}, "disabled_by": None}]
+        # Test data for HA registry WS commands
         self.devices = [
             {"id": "dev1", "identifiers": [["bambu_lab", SERIAL]], "name": f"P1S_{SERIAL}", "via_device_id": None, "name_by_user": None},
             {"id": "dev2", "identifiers": [["bambu_lab", "AMS1"]], "name": f"P1S_{SERIAL}_AMS_1", "via_device_id": "dev1", "name_by_user": None},
@@ -79,10 +77,6 @@ class FakeSupervisor:
             web.post("/core/api/bambu_lab/ensure_cache_file", self.ensure),
             web.post("/core/api/services/bambu_lab/print_project_file", self.print_file),
             web.post("/core/api/services/notify/mobile_app_test", self.notify),
-            # New HA API endpoints
-            web.get("/core/api/config/config_entries/entry", self.config_entries),
-            web.get("/core/api/config/device_registry/list", self.device_registry),
-            web.get("/core/api/config/entity_registry/list", self.entity_registry),
         ])
 
     async def snapshot(self, request):
@@ -119,13 +113,18 @@ class FakeSupervisor:
         await ws.receive_json()
         await ws.send_json({"type": "auth_ok"})
         command = await ws.receive_json()
-        while command["type"].startswith("lovelace/resources/"):
-            fields = {k: v for k, v in command.items() if k not in ("id", "type", "resource_id")}
-            if command["type"].endswith("/create"):
-                self.resources.append({"id": "r1", **fields})
-            elif command["type"].endswith("/update"):
-                next(r for r in self.resources if r["id"] == command["resource_id"]).update(fields)
-            await ws.send_json({"id": command["id"], "type": "result", "success": True, "result": self.resources})
+        registries = {"config/device_registry/list": "devices", "config/entity_registry/list": "entities"}
+        while command["type"] in registries or command["type"].startswith("lovelace/resources/"):
+            if command["type"] in registries:
+                result = getattr(self, registries[command["type"]])
+            else:
+                fields = {k: v for k, v in command.items() if k not in ("id", "type", "resource_id")}
+                if command["type"].endswith("/create"):
+                    self.resources.append({"id": "r1", **fields})
+                elif command["type"].endswith("/update"):
+                    next(r for r in self.resources if r["id"] == command["resource_id"]).update(fields)
+                result = self.resources
+            await ws.send_json({"id": command["id"], "type": "result", "success": True, "result": result})
             message = await ws.receive()
             if message.type != WSMsgType.TEXT:
                 return ws
@@ -150,16 +149,6 @@ class FakeSupervisor:
     async def print_file(self, request):
         self.prints.append(await request.json())
         return web.json_response([])
-
-    # New HA API endpoints
-    async def config_entries(self, request):
-        return web.json_response({"data": {"entries": self.entries}})
-
-    async def device_registry(self, request):
-        return web.json_response({"data": {"devices": self.devices}})
-
-    async def entity_registry(self, request):
-        return web.json_response({"data": {"entities": self.entities}})
 
 
 @unittest.skipUnless(Path(slicer.BAMBU_STUDIO).exists() and (PROFILES / "BBL" / "machine_full").is_dir(),
