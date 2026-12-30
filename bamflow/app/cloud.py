@@ -1,6 +1,7 @@
 """Bambu cloud account: login (password, email code, 2FA), synced slicer presets, MakerWorld downloads."""
 
 import json
+import os
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -8,7 +9,8 @@ from pathlib import Path
 import aiohttp
 
 # shortcut: preset list version as used by ha-bambulab; update if the cloud starts filtering by slicer version
-SLICER_VERSION = "1.10.0.89"
+# Can be overridden via BAMBU_SLICER_VERSION env var
+SLICER_VERSION = os.environ.get("BAMBU_SLICER_VERSION", "1.10.0.89")
 HEADERS = {"User-Agent": "ha_slicer_app", "Content-Type": "application/json"}
 TIMEOUT = aiohttp.ClientTimeout(total=60)
 

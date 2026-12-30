@@ -509,7 +509,7 @@ async def meta(request):
         "version": VERSION,
         "printers": [{k: p[k] for k in ("serial", "name", "device_type")} for p in ha.printers()],
         "settings": app.settings,
-        "cloud": {"logged_in": app.cloud.logged_in, "email": app.cloud.account.get("email", ""),
+        "cloud": {"logged_in": app.cloud.logged_in,
                   "own": bool(app.cloud.state) and app.cloud.account == app.cloud.state,
                   "expired": bool(app.cloud.rejected) and not app.cloud.logged_in,
                   "pending": app.cloud.pending.get("step", "")},
@@ -887,6 +887,30 @@ async def download(request):
         raise web.HTTPNotFound()
     name = f"{Path(job['file']).stem}.gcode.3mf"
     return web.FileResponse(job["output"], headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+
+@routes.get("/api/health")
+async def health(request):
+    app: App = request.app[APP]
+    slicer_ok = False
+    if app.remote:
+        try:
+            await app.remote.check()
+            slicer_ok = True
+        except Exception:
+            pass
+    elif Path(slicer.BAMBU_STUDIO).exists():
+        slicer_ok = True
+    cloud_ok = app.cloud.logged_in
+    printers = ha.printers()
+    mqtt_ok = bool(os.environ.get("SUPERVISOR_TOKEN"))
+    return web.json_response({
+        "status": "ok" if (slicer_ok and (not printers or cloud_ok or True)) else "degraded",
+        "slicer": "ok" if slicer_ok else "unavailable",
+        "cloud": "ok" if cloud_ok else "not_logged_in",
+        "printers": len(printers),
+        "mqtt": "configured" if mqtt_ok else "not_configured",
+    })
 
 
 async def start_background(webapp: web.Application) -> None:
