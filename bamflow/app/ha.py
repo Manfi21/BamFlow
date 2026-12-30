@@ -187,18 +187,26 @@ def printer(serial: str) -> dict:
 
 async def trays(serial: str) -> list[dict]:
     """AMS trays and external spools of a printer with their print slot (ams_mapping value)."""
-    devices = _storage("core.device_registry")["devices"]
-    root = next((d for d in devices if [DOMAIN, serial] in d["identifiers"]), None)
+    # Try HA API first
+    try:
+        devices = await get_devices()
+        entities = await get_entities()
+    except Exception as err:
+        log.warning("HA API trays failed, falling back to storage: %s", err)
+        devices = _storage("core.device_registry")["devices"]
+        entities = _storage("core.entity_registry")["entities"]
+
+    root = next((d for d in devices if [DOMAIN, serial] in d.get("identifiers", [])), None)
     if root is None:
         raise PrinterError(f"printer {serial} not found in ha-bambulab")
     children = {d["id"]: d for d in devices if d.get("via_device_id") == root["id"]}
-    entities = [
-        e for e in _storage("core.entity_registry")["entities"]
+    tray_entities = [
+        e for e in entities
         if e.get("platform") == DOMAIN and e.get("device_id") in children and not e.get("disabled_by")
     ]
     result = []
     async with aiohttp.ClientSession(headers=_headers(), timeout=aiohttp.ClientTimeout(total=20)) as s:
-        for e in entities:
+        for e in tray_entities:
             slot = _slot(e["unique_id"], children[e["device_id"]])
             if slot is None:
                 continue
@@ -225,7 +233,14 @@ async def trays(serial: str) -> list[dict]:
 async def _sensors(serial: str, keys: tuple) -> dict[str, dict]:
     """HA states of ha-bambulab printer sensors by key; missing or disabled sensors are left out."""
     wanted = {f"{serial}_{key}": key for key in keys}
-    entities = {wanted[e["unique_id"]]: e["entity_id"] for e in _storage("core.entity_registry")["entities"]
+    # Try HA API first
+    try:
+        entities_all = await get_entities()
+    except Exception as err:
+        log.warning("HA API _sensors failed, falling back to storage: %s", err)
+        entities_all = _storage("core.entity_registry")["entities"]
+
+    entities = {wanted[e["unique_id"]]: e["entity_id"] for e in entities_all
                 if e.get("platform") == DOMAIN and e["unique_id"] in wanted and not e.get("disabled_by")
                 and not e["entity_id"].startswith("switch.")}  # the camera switch has the unique_id of the camera
 
@@ -238,7 +253,12 @@ async def _sensors(serial: str, keys: tuple) -> dict[str, dict]:
 
 
 def status_entity(serial: str) -> str | None:
-    return next((e["entity_id"] for e in _storage("core.entity_registry")["entities"] if e.get("platform") == DOMAIN
+    # Try HA API first
+    try:
+        entities_all = asyncio.run(get_entities())
+    except Exception:
+        entities_all = _storage("core.entity_registry")["entities"]
+    return next((e["entity_id"] for e in entities_all if e.get("platform") == DOMAIN
                  and e["unique_id"] == f"{serial}_print_status" and not e.get("disabled_by")), None)
 
 
