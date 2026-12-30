@@ -181,6 +181,7 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
 
         from app import main
         importlib.reload(main)  # DATA from env
+        ha.CACHE_ROOT = root / "media/ha-bambulab"  # restore after reload
         self.main = main
         self.webapp = main.create_app()
         self.pipeline = self.webapp[main.APP].pipeline
