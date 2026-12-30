@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0-beta7
+
+- Fix: while Home Assistant restarts the printers no longer disappear, and the page and the entities recover by themselves
+- Fix: device lists of large Home Assistant installations (over 4 MB) are read
+- The page opens immediately, also while Home Assistant is still starting
+
 ## 0.4.0-beta6
 
 - Presets tab: set the default printer, machine, process and filament preset without a model; own presets can be saved without changes

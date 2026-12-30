@@ -1098,5 +1098,9 @@ $("mw-fav").onclick = () => { mwFavorites = true; mwSearch(false); };
 $("mw-more").onclick = () => mwSearch(true);
 
 openTab(location.hash.slice(1));
-loadMeta().catch(showError);
+// Home Assistant can still be starting: try again until the printers are there.
+function start(failed) {
+  loadMeta().then(() => { if (failed) { showError(""); poll(); } }).catch(err => { showError(err); setTimeout(() => start(true), 5000); });
+}
+start(false);
 setInterval(() => { if (!document.hidden) poll(); }, 3000);

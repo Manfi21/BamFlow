@@ -28,6 +28,7 @@ THREE = Path(os.environ.get("THREE_DIR", "/opt/three"))  # three.js for the 3D p
 LOG_FILE = DATA / "bamflow.log"
 INGRESS_IP = "172.30.32.2"
 MAX_COPIES = 50
+SETUP_RETRY_S = 15
 NO_SLICER = "no slicer on this computer: enter a slicer service in the configuration of the app"
 CLOUD = "cloud:"  # preset reference prefix for synced presets; system presets are referenced by name
 OWN = "own:"  # process presets made in BamFlow: a base preset with changes
@@ -450,6 +451,26 @@ class App:
         last = {k: v for k, v in last.items() if k not in ("id", "state", "progress", "message")}
         self.add_job(dict(last, print="now"))
 
+    async def ha_entities(self) -> None:
+        """Entities in HA; set up again until it works, e.g. while HA still starts."""
+        last = ""
+        while True:
+            try:
+                credentials = await ha.mqtt_credentials()
+                printers = await ha.printers()
+                await self.entities.setup()
+                await self.publish_selects()
+                for p in printers:
+                    await self.entities.setup_pipeline(p["serial"], p["name"])
+                    await self.on_pipeline(p["serial"])
+                break
+            except Exception as err:
+                if str(err) != last:
+                    log.warning("entities in Home Assistant not set up, trying again: %s", err or type(err).__name__)
+                last = str(err)
+            await asyncio.sleep(SETUP_RETRY_S)
+        await asyncio.gather(self.entities.run(credentials), self.refresh_pipelines())
+
     # --- defaults / selects ------------------------------------------------------------------------------------
 
     async def on_select(self, key: str, value: str) -> None:
@@ -461,7 +482,11 @@ class App:
         await self.publish_selects()
 
     async def publish_selects(self) -> None:
-        printers = await ha.printers()
+        try:
+            printers = await ha.printers()
+        except ha.PrinterError as err:  # the choice is saved, only the entities in HA are missing
+            log.warning("selects in Home Assistant not updated: %s", err)
+            return
         machine = self.settings.get("machine")
         options = {
             "printer": [p["name"] for p in printers],
@@ -1077,17 +1102,7 @@ async def start_background(webapp: web.Application) -> None:
     if app.notifier.phones:
         tasks.append(asyncio.create_task(app.notifier.run()))
     if os.environ.get("SUPERVISOR_TOKEN"):
-        try:
-            credentials = await ha.mqtt_credentials()
-            await app.entities.setup()
-            await app.publish_selects()
-            printers = await ha.printers()
-            for p in printers:
-                await app.entities.setup_pipeline(p["serial"], p["name"])
-                await app.on_pipeline(p["serial"])
-            tasks += [asyncio.create_task(app.entities.run(credentials)), asyncio.create_task(app.refresh_pipelines())]
-        except Exception as err:
-            log.warning("HA entities disabled: %s", err)
+        tasks.append(asyncio.create_task(app.ha_entities()))
     webapp[TASKS] = tasks
 
 

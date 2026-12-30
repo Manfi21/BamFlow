@@ -18,7 +18,7 @@ from pathlib import Path
 
 import aiohttp
 
-from .ha_api import DOMAIN, find_printer_devices, get_devices, get_entities, _supervisor_url
+from .ha_api import DOMAIN, PrinterError, find_printer_devices, get_devices, get_entities, websocket, _supervisor_url
 
 STORAGE = Path(os.environ.get("HA_STORAGE", "/homeassistant/.storage"))
 CACHE_ROOT = Path(os.environ.get("HA_CACHE_ROOT", "/media/ha-bambulab"))  # ha-bambulab file cache (v3.x): <media>/ha-bambulab/<serial>/prints
@@ -66,10 +66,6 @@ def _verify_tls_connection(ftp: ftplib.FTP_TLS, serial: str) -> None:
     elif trusted != fingerprint:
         raise PrinterError(f"FTPS certificate mismatch for {serial}: expected {trusted[:16]}..., got {fingerprint[:16]}... (MitM?)")
     # else: matches, OK
-
-
-class PrinterError(Exception):
-    pass
 
 
 class ConfirmError(PrinterError):
@@ -192,16 +188,8 @@ async def _sensors(serial: str, keys: tuple, domains: dict[str, str] | None = No
         return dict(zip(entities, await asyncio.gather(*(read(s, e) for e in entities.values()))))
 
 
-def status_entity(serial: str) -> str | None:
-    try:
-        entities_all = asyncio.run(get_entities())
-    except RuntimeError:
-        # Already in event loop - use sync fallback via storage
-        # This is a rare case, fallback to storage
-        return next((e["entity_id"] for e in _storage("core.entity_registry")["entities"] if e.get("platform") == DOMAIN
-                     and e["unique_id"] == f"{serial}_print_status" and not e.get("disabled_by")), None)
-    return next((e["entity_id"] for e in entities_all if e.get("platform") == DOMAIN
-                 and e["unique_id"] == f"{serial}_print_status" and not e.get("disabled_by")), None)
+async def status_entity(serial: str) -> str | None:
+    return await _entity(serial, "print_status", "sensor")
 
 
 def app_slug() -> str:
@@ -504,16 +492,6 @@ def check_materials(used: list[tuple[dict, dict]]) -> None:
 
 
 # --- transfer and print ----------------------------------------------------------------------------------------
-
-@contextlib.asynccontextmanager
-async def websocket():
-    """Authenticated WebSocket connection to Home Assistant."""
-    async with aiohttp.ClientSession() as s, s.ws_connect(f"{_supervisor_url()}/core/websocket", heartbeat=30) as ws:
-        await ws.receive_json()
-        await ws.send_json({"type": "auth", "access_token": os.environ.get("SUPERVISOR_TOKEN", "")})
-        await ws.receive_json()
-        yield ws
-
 
 async def _watch_upload(name: str, on_progress: Callable[[int], None]) -> None:
     """Report the upload progress events of ha-bambulab for a file; without them only the display is missing."""

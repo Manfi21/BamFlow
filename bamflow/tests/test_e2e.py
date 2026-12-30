@@ -24,7 +24,7 @@ from unittest import mock
 from aiohttp import ClientSession, FormData, WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 
-from app import card, ha, remote, slicer
+from app import card, ha, ha_api, remote, slicer
 from app.notify import Notifier
 from tests.test_app import PROFILES, cube_stl
 
@@ -105,6 +105,7 @@ class FakeSupervisor:
     def __init__(self, cache_root: Path):
         self.cache_root = cache_root
         self.refuse_prints = False
+        self.registry_failure = ""
         self.prints = []
         self.websockets = []
         self.resources = []
@@ -185,6 +186,12 @@ class FakeSupervisor:
         registries = {"config/device_registry/list": "devices", "config/entity_registry/list": "entities"}
         while command["type"] in registries or command["type"].startswith("lovelace/resources/"):
             if command["type"] in registries:
+                if self.registry_failure == "refuse":
+                    await ws.send_json({"id": command["id"], "type": "result", "success": False, "error": {"code": "x"}})
+                elif self.registry_failure == "silent":
+                    await ws.receive()
+                if self.registry_failure:
+                    return ws
                 result = getattr(self, registries[command["type"]])
             else:
                 fields = {k: v for k, v in command.items() if k not in ("id", "type", "resource_id")}
@@ -527,6 +534,52 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
             if n == 0:
                 app.jobs["w"] = {"id": "w", "file_id": ids[0], "state": "queued", "created": 0}
         self.assertEqual({p.name for p in (self.root / "data/uploads").iterdir()}, {ids[0], ids[2], ids[3]})
+
+    async def test_home_assistant_not_reachable(self):
+        ha_api._registry_cache.clear()
+        self.addCleanup(ha_api._registry_cache.clear)
+        real, app = self.supervisor.devices, self.webapp[self.main.APP]
+
+        async def meta():
+            r = await self.client.get("/api/meta")
+            return r.status, await r.json()
+
+        def expire():
+            for command, (_, data) in ha_api._registry_cache.items():
+                ha_api._registry_cache[command] = (0.0, data)
+
+        for failure in ("refuse", "close", "silent"):
+            self.supervisor.registry_failure = failure
+            with mock.patch.object(ha_api, "WS_TIMEOUT_S", 0.3):
+                status, answer = await meta()
+            self.assertEqual((status, "Home Assistant" in answer["error"]), (400, True), failure)
+        # The entities are set up as soon as Home Assistant answers; saving defaults works without it.
+        self.supervisor.registry_failure = "close"
+        self.assertEqual((await self.client.post("/api/settings", json={"printer": SERIAL})).status, 200)
+
+        async def credentials():
+            return {"host": "h", "port": 1}
+
+        async def forever(*args):
+            await asyncio.Event().wait()
+        with mock.patch.object(ha, "mqtt_credentials", credentials), mock.patch.object(app.entities, "run", forever), \
+                mock.patch.object(self.main, "SETUP_RETRY_S", 0.05):
+            task = asyncio.create_task(app.ha_entities())
+            await asyncio.sleep(0.2)
+            self.assertNotIn(f"bamflow/pipeline/{SERIAL}", app.entities.retained)
+            self.supervisor.registry_failure = ""
+            async with asyncio.timeout(5):
+                while f"bamflow/pipeline/{SERIAL}" not in app.entities.retained:
+                    await asyncio.sleep(0.02)
+            task.cancel()
+        self.assertEqual([p["serial"] for p in (await meta())[1]["printers"]], [SERIAL])  # the error was not cached
+        expire()
+        self.supervisor.registry_failure = "close"  # restart of Home Assistant: the printer stays
+        self.assertEqual([p["serial"] for p in (await meta())[1]["printers"]], [SERIAL])
+        self.supervisor.registry_failure, self.supervisor.devices = "", []
+        expire()
+        self.assertEqual((await meta())[1]["printers"], [])  # really removed
+        self.supervisor.devices = real
 
     async def test_locked_printer_refuses_start(self):
         source = self.root / "x.gcode.3mf"

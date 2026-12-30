@@ -159,6 +159,7 @@ const DE_SERVER = [
   [/^the file has neither G-code nor a model$/, "Die Datei enthält weder G-Code noch ein Modell"], [/^file not found$/, "Datei nicht gefunden"],
   [/^a preset with this name exists$/, "Ein Preset mit diesem Namen gibt es schon"],
   [/^invalid preset name$/, "ungültiger Name für das Preset"], [/^own preset not found: (.*)$/, "eigenes Preset nicht gefunden: $1"],
+  [/^Home Assistant is not reachable: .*$/s, "Home Assistant ist nicht erreichbar. BamFlow versucht es weiter."],
   [/^no sliced plate chosen$/, "keine geslicte Platte ausgewählt"],
   [/^printer storage not readable: (.*)$/s, "Der Speicher des Druckers ist nicht lesbar: $1"],
   [/^the nozzle needs at least (\d+) °C$/, "Die Düse braucht mindestens $1 °C"],
