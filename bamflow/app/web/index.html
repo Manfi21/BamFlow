@@ -16,7 +16,7 @@
     <button role="tab" id="tab-filament" aria-controls="filament" data-t>Filament</button>
     <button role="tab" id="tab-presets" aria-controls="presets" data-t>Presets</button>
     <button role="tab" id="tab-files" aria-controls="files" data-t>Files</button>
-    <button role="tab" id="tab-account" aria-controls="account" data-t>Account</button>
+    <button role="tab" id="tab-account" aria-controls="account" data-t>Settings</button>
     <button role="tab" id="tab-log" aria-controls="log" data-t>Log</button>
   </div>
 </header>
@@ -169,6 +169,26 @@
   </div>
 
   <div role="tabpanel" id="account" aria-labelledby="tab-account" hidden>
+    <section>
+      <h2 data-t>Power plug and lights</h2>
+      <p class="muted" data-t>Buttons for the printer card. Only what is chosen here is shown.</p>
+      <div id="switch-list"></div>
+      <p id="switch-error" class="err" role="alert"></p>
+    </section>
+    <section>
+      <h2 data-t>Notifications</h2>
+      <form id="notify-form" class="checks">
+        <h3 data-t>Phones</h3>
+        <div id="notify-phones"></div>
+        <h3 data-t>Send when</h3>
+        <label><input type="checkbox" name="finished"> <span data-t>Print finished (with a button for the next print)</span></label>
+        <label><input type="checkbox" name="error"> <span data-t>Error or canceled print</span></label>
+        <label><input type="checkbox" name="pause"> <span data-t>Print paused</span></label>
+        <label><input type="checkbox" name="start"> <span data-t>Print started, slicing finished</span></label>
+      </form>
+      <button id="notify-test" class="secondary" data-t>Send a test message</button>
+      <p id="notify-error" class="err" role="alert"></p>
+    </section>
     <section>
       <h2 data-t>Bambu account</h2>
       <p id="cloud-status" class="muted"></p>

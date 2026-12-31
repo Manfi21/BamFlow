@@ -1,5 +1,5 @@
 name: BamFlow
-version: "0.4.0-beta7"
+version: "0.4.0-beta11"
 slug: bamflow
 image: ghcr.io/manfi21/bamflow  # built by .github/workflows/image.yml; without this line Home Assistant builds the app itself
 description: Headless slicing and print queue for Bambu Lab printers (unofficial, works with ha-bambulab)
@@ -34,11 +34,6 @@ options:
   theme: system
   language: system
   install_card: false
-  notify_phones: ""
-  notify_finished: true
-  notify_error: true
-  notify_pause: true
-  notify_start: false
   slicer_url: ""
   slicer_key: ""
   keep_jobs: 10
@@ -47,11 +42,12 @@ schema:
   theme: list(system|light|dark)
   language: list(system|en|de)
   install_card: bool
+  # Moved to the settings tab of the app, only read once to take over the values of 0.3
   notify_phones: str?
-  notify_finished: bool
-  notify_error: bool
-  notify_pause: bool
-  notify_start: bool
+  notify_finished: bool?
+  notify_error: bool?
+  notify_pause: bool?
+  notify_start: bool?
   slicer_url: str?
   slicer_key: password?
   keep_jobs: int(1,100)

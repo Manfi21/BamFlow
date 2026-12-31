@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.4.0-beta11
+
+- Theme, language, dashboard card, slicer service and storage are on the configuration page in Home Assistant again
+- Tab "Settings": plug, lights and phones are text fields with completion, for names and entities
+- Fix: the list of entities failed in installations where an integration has an invalid state (HTTP 500)
+
+## 0.4.0-beta10
+
+- All settings are now in one place, the tab "Settings" (before: "Account"), and count without a restart. The configuration page in
+  Home Assistant is no longer used: its values are taken over at the first start, then it is emptied
+- Power plug and additional lights: chosen with a search by name, instead of the options of 0.4.0-beta9
+- Notifications: choose the phones from a list, send a test message
+- Slicer service: the connection is checked when it is saved
+
+## 0.4.0-beta9
+
+- Printer card: on/off button for the power plug of the printer (option `power_switch`), asks before switching off and warns
+  during a print or with a hot nozzle
+- Printer card: shows clearly that the printer is off or not reachable, without the old values
+- Printer card: buttons for additional lights (option `extra_lights`)
+
+## 0.4.0-beta8
+
+- Fix: an error of one printer no longer stops the monitoring of the others
+- Fix: "Add to pipeline" of an earlier slice job uses the printer of that job, not the selected one
+- Fix: a damaged cloud.json no longer prevents the start; settings and login are written safely
+
 ## 0.4.0-beta7
 
 - Fix: while Home Assistant restarts the printers no longer disappear, and the page and the entities recover by themselves

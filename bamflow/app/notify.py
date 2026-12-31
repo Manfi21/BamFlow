@@ -28,6 +28,7 @@ TEXTS = {
         "finished": "Finished: {name}", "failed": "Print failed: {name}", "canceled": "Print canceled: {name}",
         "error": "Error {code}: {error}", "started": "Print started: {name}", "paused": "Print paused: {name}",
         "next": "Next: {name} ({time}, {weight} g). Is the plate empty?", "release": "Plate is empty, print next",
+        "test": "Notifications of BamFlow arrive here.",
         "halted": "Pipeline stopped: {error}", "not_started": "Next print not started: {error}",
         "sliced": "Sliced: {name} ({time}, {weight} g)", "slice_failed": "Slicing failed: {name}: {error}",
     },
@@ -35,6 +36,7 @@ TEXTS = {
         "finished": "Fertig: {name}", "failed": "Druck fehlgeschlagen: {name}", "canceled": "Druck abgebrochen: {name}",
         "error": "Fehler {code}: {error}", "started": "Druck gestartet: {name}", "paused": "Druck pausiert: {name}",
         "next": "Als Nächstes: {name} ({time}, {weight} g). Ist die Platte leer?", "release": "Platte ist leer, nächsten drucken",
+        "test": "Benachrichtigungen von BamFlow kommen hier an.",
         "halted": "Pipeline angehalten: {error}", "not_started": "Nächster Druck nicht gestartet: {error}",
         "sliced": "Geslicet: {name} ({time}, {weight} g)", "slice_failed": "Slicen fehlgeschlagen: {name}: {error}",
     },
@@ -90,15 +92,36 @@ def _amounts(item: dict) -> dict:
     return {"time": f"{minutes // 60} h {minutes % 60} min", "weight": round(item["weight_g"])}
 
 
+KINDS = {"finished": True, "error": True, "pause": True, "start": False}  # with defaults
+
+
 class Notifier:
     def __init__(self, options: dict, pipeline: Pipeline):
         self.phones = parse_phones(options.get("notify_phones") or "")
-        self.kinds = {k for k, default in (("finished", True), ("error", True), ("pause", True), ("start", False))
-                      if options.get(f"notify_{k}", default)}
+        self.kinds = {k for k, default in KINDS.items() if options.get(f"notify_{k}", default)}
+        self.has_phones = asyncio.Event()
         self.language = options.get("language", "system")
         self.pipeline = pipeline
         self.halts = {serial: q["error"] for serial, q in pipeline.queues.items()}  # known before the start
         self.tasks: set[asyncio.Task] = set()
+
+    def change(self, settings: dict) -> dict:
+        """Choice of the settings tab, to be saved by the caller."""
+        phones = [str(p) for p in settings.get("phones") or []]
+        if wrong := [p for p in phones if not re.fullmatch(r"[a-z0-9_]+", p)]:
+            raise ValueError(f"not a notify action: {wrong[0]}")
+        self.phones = list(dict.fromkeys(phones))
+        self.kinds = {k for k, default in KINDS.items() if settings.get(k, default) is True}
+        if self.phones:
+            self.has_phones.set()
+        return self.saved()
+
+    def saved(self) -> dict:
+        return {"phones": self.phones, **{k: k in self.kinds for k in KINDS}}
+
+    async def test(self) -> None:
+        for phone in self.phones:
+            await ha.notify(phone, {"title": "BamFlow", "message": self.text("test"), "data": {"tag": "bamflow-test"}})
 
     def text(self, key: str, **values) -> str:
         language = ha.language() if self.language == "system" else self.language
@@ -158,6 +181,9 @@ class Notifier:
 
     async def run(self) -> None:
         while True:
+            if not self.phones:
+                self.has_phones.clear()
+                await self.has_phones.wait()
             try:
                 await self._listen()
                 reason = "connection closed"
@@ -194,7 +220,7 @@ class Notifier:
                         self._background(self._printer(serial, *EVENTS[data["type"]], data))
 
     async def _printer(self, serial: str, kind: str, key: str, data: dict) -> None:
-        if kind not in self.kinds:
+        if not self.phones or kind not in self.kinds:
             return
         title, tag = ha.printer(serial)["name"], f"bamflow-{serial}"
         if key == "error":

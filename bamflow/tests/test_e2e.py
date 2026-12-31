@@ -106,6 +106,8 @@ class FakeSupervisor:
         self.cache_root = cache_root
         self.refuse_prints = False
         self.registry_failure = ""
+        names = {"switch.plug": "Printer plug", "light.room": "Ceiling", "sensor.x": "X", "light.p1s_light": "P1S light"}
+        self.states = [{"entity_id": e, "state": "on", "attributes": {"friendly_name": n}} for e, n in names.items()]
         self.prints = []
         self.websockets = []
         self.resources = []
@@ -136,6 +138,7 @@ class FakeSupervisor:
         self.services = []
         self.app = web.Application()
         self.app.add_routes([
+            web.get("/core/api/services", self.service_list),
             web.get("/core/api/states/{entity}", self.state),
             web.get("/core/api/camera_proxy/camera.p1s", self.snapshot),
             web.get("/core/api/image_proxy/image.p1s", self.snapshot),
@@ -146,6 +149,9 @@ class FakeSupervisor:
 
     async def snapshot(self, request):
         return web.Response(body=self.camera, status=200 if self.camera else 500)
+
+    async def service_list(self, request):
+        return web.json_response([{"domain": "light", "services": {}}, {"domain": "notify", "services": {"mobile_app_test": {}, "send_message": {}}}])
 
     async def state(self, request):
         entity = request.match_info["entity"]
@@ -183,7 +189,7 @@ class FakeSupervisor:
         await ws.receive_json()
         await ws.send_json({"type": "auth_ok"})
         command = await ws.receive_json()
-        registries = {"config/device_registry/list": "devices", "config/entity_registry/list": "entities"}
+        registries = {"config/device_registry/list": "devices", "config/entity_registry/list": "entities", "get_states": "states"}
         while command["type"] in registries or command["type"].startswith("lovelace/resources/"):
             if command["type"] in registries:
                 if self.registry_failure == "refuse":
@@ -580,6 +586,91 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         expire()
         self.assertEqual((await meta())[1]["printers"], [])  # really removed
         self.supervisor.devices = real
+
+    async def test_error_of_one_printer_does_not_stop_the_others(self):
+        asked = []
+
+        async def status(serial):
+            asked.append(serial)
+            if serial == "BROKEN":
+                raise ha.PrinterError("gone")
+            return "finish"
+        for serial in ("BROKEN", SERIAL):
+            self.pipeline._queue(serial)["current"] = {"id": "0" * 32, "name": serial, "plate": 1, "state": "printing", "seen": True}
+        with mock.patch.object(ha, "print_status", status), self.assertLogs("app.pipeline", "WARNING") as logs:
+            await self.pipeline.poll()
+            await self.pipeline.poll()
+        self.assertEqual((asked, len(logs.output)), (["BROKEN", SERIAL, "BROKEN"], 1))  # logged once
+        self.assertEqual(self.pipeline.state(SERIAL)["last_finished"], SERIAL)
+        self.assertEqual(self.pipeline.state("BROKEN")["state"], "printing")
+
+    async def test_power_plug_and_additional_lights(self):
+        app = self.webapp[self.main.APP]
+
+        async def send(action, value=None, **more):
+            r = await self.client.post(f"/api/printers/{SERIAL}/control", json={"action": action, "value": value, **more})
+            return r.status, await r.json()
+
+        async def status():
+            return await (await self.client.get(f"/api/printers/{SERIAL}/status")).json()
+        self.assertEqual([(await status())[k] for k in ("power", "lights")], [None, []])  # not configured: no buttons
+        self.assertEqual((await send("power_off", confirmed=True))[0], 400)
+
+        listed = await (await self.client.get("/api/entities")).json()
+        self.assertEqual([e["entity"] for e in listed], ["light.room", "switch.plug"])  # by name, without sensors and ha-bambulab
+
+        async def save(**body):
+            return (await self.client.post("/api/switches", json=body)).status
+        for bad in ({"plugs": {SERIAL: "light.room"}}, {"plugs": {"OTHER": "switch.plug"}}, {"lights": ["sensor.x"]}, {"lights": ["light.a/../b"]}):
+            self.assertEqual(await save(**bad), 400, bad)
+        self.assertEqual(app.switches.saved(), {"plugs": {}, "lights": []})
+        self.assertEqual(await save(plugs={SERIAL: "switch.plug"}, lights=["light.room"]), 200)
+        self.assertEqual(self.main.App().switches.saved(), {"plugs": {SERIAL: "switch.plug"}, "lights": ["light.room"]})  # after a restart
+        self.supervisor.sensors |= {"switch.plug": "on", "light.room": "off"}
+        s = await status()
+        self.assertEqual((s["power"]["on"], [(x["entity"], x["on"]) for x in s["lights"]]), (True, [("light.room", False)]))
+        self.supervisor.services.clear()
+        for state, nozzle, reason in (("running", "25", "is working"), ("finish", "180", "180 °C")):
+            self.supervisor.status, self.supervisor.sensors["nozzle_temp"] = state, nozzle
+            code, answer = await send("power_off")
+            self.assertEqual((code, answer["confirm"], reason in answer["error"]), (400, True, True))
+        self.assertEqual(self.supervisor.services, [])
+        self.assertEqual((await send("power_off", confirmed=True))[0], 200)
+        self.supervisor.status = "offline"  # still the last temperature
+        self.assertEqual((await send("power_off"))[0], 200)
+        self.assertEqual((await send("power_on"))[0], 200)
+        self.assertEqual((await send("extra_light", {"entity": "light.room", "on": True}))[0], 200)
+        self.assertEqual((await send("extra_light", {"entity": "light.other", "on": True}))[0], 400)  # only configured ones
+        self.assertEqual(self.supervisor.services, [("switch", "turn_off", {"entity_id": "switch.plug"})] * 2 + [
+            ("switch", "turn_on", {"entity_id": "switch.plug"}), ("light", "turn_on", {"entity_id": "light.room"})])
+
+    async def test_notification_settings(self):
+        (self.root / "data/notify.json").unlink()
+        (self.root / "data/options.json").write_text(json.dumps({"notify_phones": "mobile_app_gone", "notify_pause": False}))
+        app = self.main.App()
+        self.assertEqual(app.notifier.saved(), {"phones": ["mobile_app_gone"], "finished": True, "error": True, "pause": False, "start": False})
+        (self.root / "data/options.json").write_text("{}")  # taken over once, then independent of the configuration page
+        self.assertEqual(self.main.App().notifier.phones, ["mobile_app_gone"])
+
+        notifier = self.webapp[self.main.APP].notifier
+        listening = asyncio.Event()
+
+        async def listen():
+            listening.set()
+            await asyncio.Event().wait()
+        with mock.patch.object(notifier, "_listen", listen):
+            task = asyncio.create_task(notifier.run())
+            await asyncio.sleep(0.05)
+            self.assertFalse(listening.is_set())  # nobody to notify
+            self.assertEqual((await self.client.post("/api/notify", json={"phones": ["Not valid!"]})).status, 400)
+            self.assertEqual((await self.client.post("/api/notify", json={"phones": ["mobile_app_test", "mobile_app_old"], "start": True})).status, 200)
+            async with asyncio.timeout(2):
+                await listening.wait()  # without a restart
+            task.cancel()
+        settings = await (await self.client.get("/api/notify")).json()
+        self.assertEqual(([p["action"] for p in settings["available"]], settings["start"]), (["mobile_app_test", "mobile_app_old"], True))
+        self.assertEqual((await self.client.post("/api/notify/test")).status, 400)  # mobile_app_old is gone
+        self.assertEqual([n["title"] for n in self.supervisor.notifications], ["BamFlow"])
 
     async def test_locked_printer_refuses_start(self):
         source = self.root / "x.gcode.3mf"

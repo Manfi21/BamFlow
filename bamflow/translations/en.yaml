@@ -9,20 +9,20 @@ configuration:
     name: Install BamFlow card
     description: Copies the dashboard card to www at the start, adds it to the dashboard resources and keeps it up to date. Switching off does not remove it.
   notify_phones:
-    name: "Notifications: phones"
-    description: "Notify action of the phone, several separated by commas, e.g. mobile_app_pixel_9. Shown in Developer tools → Actions after typing notify. Empty: no notifications."
+    name: "Notifications: phones (obsolete)"
+    description: "No longer used. Set in BamFlow in the tab “Settings”."
   notify_finished:
-    name: "Notification: print finished"
-    description: With a button that starts the next print of the pipeline once the plate is empty.
+    name: "Notification: print finished (obsolete)"
+    description: "No longer used. Set in BamFlow in the tab “Settings”."
   notify_error:
-    name: "Notification: errors"
-    description: Failed or canceled print, printer error, stopped pipeline.
+    name: "Notification: errors (obsolete)"
+    description: "No longer used. Set in BamFlow in the tab “Settings”."
   notify_pause:
-    name: "Notification: print paused"
-    description: For example when the filament has run out.
+    name: "Notification: print paused (obsolete)"
+    description: "No longer used. Set in BamFlow in the tab “Settings”."
   notify_start:
-    name: "Notification: print started and slicing"
-    description: Print started, slicing finished or failed.
+    name: "Notification: print started and slicing (obsolete)"
+    description: "No longer used. Set in BamFlow in the tab “Settings”."
   slicer_url:
     name: Slicer address
     description: "Required if Home Assistant runs on ARM, otherwise optional for slicing on another computer: address of the slicer service, e.g. http://192.168.1.20:8098. Empty: BamFlow slices itself (x86-64 computers only)."

@@ -41,6 +41,7 @@ function openTab(name) {
   }
   history.replaceState(null, "", `#${name}`);
   if (name === "files") loadFiles();
+  if (name === "account") { loadSwitches().catch(switchError); loadNotify().catch(notifyError); }
   if (name === "presets") { loadOwn().catch(ownError); loadDefaults().catch(defError); }
   poll();
 }
@@ -77,6 +78,7 @@ async function loadMeta() {
   fill($("machine"), await api("api/presets?type=machine"), meta.settings.machine);
   if (!meta.settings.machine) selectMachine();
   if (!$("files").hidden) loadFiles();
+  if (!$("account").hidden) { loadSwitches().catch(switchError); loadNotify().catch(notifyError); }
   if (!$("presets").hidden) loadDefaults().catch(defError);
   await loadPresets();
 }
@@ -492,7 +494,7 @@ async function loadJobs() {
           .map(p => ({ plate: p.plate, filaments: p.filaments, url: `api/jobs/${j.id}/gcode?plate=${p.plate}` })) }))}">${t("G-code in 3D")}</a>` : "") +
       (j.output ? `<a href="api/jobs/${j.id}/download">${t("Download")}</a>` : "") +
       (busy ? "" : `<a href="#log" data-log="${j.id}">${t("Slicer log")}</a>`) + `</div></div>` +
-      `<span class="buttons">` + (j.output && !busy ? `<button class="secondary" data-requeue="${j.id}">${t("Add to pipeline")}</button>` : "") +
+      `<span class="buttons">` + (j.output && !busy ? `<button class="secondary" data-requeue="${j.id}" data-printer="${esc(j.printer)}">${t("Add to pipeline")}</button>` : "") +
       (busy ? "" : `<button class="secondary" data-delete-job="${j.id}">${t("Delete")}</button>`) + `</span></div>`;
   }).join("") || `<p class="muted">${t("No jobs yet.")}</p>`);
 }
@@ -514,8 +516,8 @@ function progress(s) {
     +s.total_layers && t("Layer {a} / {b}", { a: s.current_layer ?? 0, b: s.total_layers }));
 }
 function printerHead(q, s) {
-  return `<div class="head"><h2>${esc(q.name)}</h2><span class="state">${t(s.print_status || "unknown")}</span></div>` +
-    facts(s.nozzle_temp && t("Nozzle {t} °C", { t: Math.round(s.nozzle_temp) }), s.bed_temp && t("Bed {t} °C", { t: Math.round(s.bed_temp) })) +
+  return `<div class="head"><h2>${esc(q.name)}</h2><span class="state">${t(s.power?.on === false ? "switched off" : s.print_status || "unknown")}</span></div>` +
+    (s.print_status === "offline" ? "" : facts(s.nozzle_temp && t("Nozzle {t} °C", { t: Math.round(s.nozzle_temp) }), s.bed_temp && t("Bed {t} °C", { t: Math.round(s.bed_temp) }))) +
     (s.locked ? `<p class="warn">⚠ ${esc(tr(`${q.name} blocks print starts: turn on LAN-only and developer mode on the printer`))}</p>` : "");
 }
 function ams(list) {
@@ -528,6 +530,8 @@ function ams(list) {
 const svg = body => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${body}</svg>`;
 const ICONS = {
   light: svg(`<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/>`),
+  lamp: svg(`<path d="M12 2v5M5 15a7 7 0 0 1 14 0zM9.5 18a2.5 2.5 0 0 0 5 0"/>`),
+  power: svg(`<path d="M12 3v9M7 6.5a8 8 0 1 0 10 0"/>`),
   camera: svg(`<rect x="3" y="7" width="12" height="10" rx="2"/><path d="m15 11 6-3v8l-6-3"/>`),
   move: svg(`<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>`),
   file: svg(`<path d="M14 3H6v18h12V7zM14 3v4h4"/>`),
@@ -546,7 +550,7 @@ const TILES = {
   aux_fan: { label: "Auxiliary fan", icon: "fan", value: "aux_fan_speed", unit: "%", max: 100, step: 10, presets: [0, 50, 100] },
   chamber_fan: { label: "Chamber fan", icon: "fan", value: "chamber_fan_speed", unit: "%", max: 100, step: 10, presets: [0, 50, 100] },
 };
-let liveStatus = {};
+let liveStatus = {}, liveNames = {};
 
 function readable(value) { return value == null ? null : esc(t(String(value).replaceAll("_", " "))); }
 function clock(time) {
@@ -556,14 +560,26 @@ function clock(time) {
   return d.toLocaleString(LANG, { ...day, hour: "2-digit", minute: "2-digit" });
 }
 function cardHead(q, s) {
-  const state = s.print_status || "unknown";
+  const state = s.print_status || "unknown", off = s.print_status === "offline";
   const toggle = (name, on, label) => `<button class="round" data-toggle="${name}" aria-pressed="${!!on}" aria-label="${t(label)}" title="${t(label)}">${ICONS[name]}</button>`;
-  return `<h2>${esc(q.name)}</h2><span class="state" data-kind="${STATE_KIND[state] || "ok"}">${t(state)}</span><span class="pc-tools">` +
-    toggle("light", s.light_on, "Light") + toggle("camera", s.camera_on, "Camera") +
-    `<button class="round" data-move aria-label="${t("Move axes")}" title="${t("Move axes")}">${ICONS.move}</button>` +
-    `<button class="round" data-info aria-label="${t("Printer details")}" title="${t("Printer details")}">${ICONS.info}</button></span>`;
+  // Entities from the settings tab; without a state the entity is missing or offline.
+  const extra = (e, icon, data) => { const label = esc(e.on == null ? t("{name} is not available", { name: e.name }) : e.name);
+    return `<button class="round" ${data} aria-pressed="${!!e.on}" ${e.on == null ? "disabled" : ""} aria-label="${label}" title="${label}">${ICONS[icon]}</button>`; };
+  return `<h2>${esc(q.name)}</h2><span class="state" data-kind="${STATE_KIND[state] || "ok"}">${t(off && s.power?.on === false ? "switched off" : state)}</span><span class="pc-tools">` +
+    (s.lights || []).map((l, i) => extra(l, "lamp", `data-lamp="${i}"`)).join("") + (off ? "" : toggle("light", s.light_on, "Light") + toggle("camera", s.camera_on, "Camera") +
+    `<button class="round" data-move aria-label="${t("Move axes")}" title="${t("Move axes")}">${ICONS.move}</button>`) +
+    `<button class="round" data-info aria-label="${t("Printer details")}" title="${t("Printer details")}">${ICONS.info}</button>` +
+    (s.power ? extra(s.power, "power", "data-power") : "") + `</span>`;
+}
+// Home Assistant keeps the last values of an offline printer: they are not shown.
+function cardOff(s) {
+  const off = s.power?.on === false;
+  return `${ICONS.power}<div><b>${t(off ? "Printer is switched off" : "Printer is off or not reachable")}</b>` +
+    (s.power?.on ? `<span class="muted">${t("The plug is on. After switching on, the printer needs about a minute.")}</span>` : "") + `</div>` +
+    (off ? `<button data-power>${t("Switch on")}</button>` : "");
 }
 function cardAlerts(q, s) {
+  if (s.print_status === "offline") return "";
   return [s.locked && tr(`${q.name} blocks print starts: turn on LAN-only and developer mode on the printer`),
     s.print_error === "on" && t("Print error"), s.hms === "on" && t("Printer reports errors")]
     .filter(Boolean).map(text => `<p class="pc-alert">⚠ ${esc(text)}</p>`).join("");
@@ -627,7 +643,8 @@ function cardAms(s) {
 // The frame stays in place and only changed parts are drawn again: the camera does not flicker.
 function renderPrinters(queues, live) {
   liveStatus = Object.fromEntries(queues.map((q, n) => [q.serial, live[n]]));
-  render($("printers"), queues.map(q => `<section class="pcard" data-serial="${esc(q.serial)}"><div class="pc-head"></div><div class="pc-alerts"></div>
+  liveNames = Object.fromEntries(queues.map(q => [q.serial, q.name]));
+  render($("printers"), queues.map(q => `<section class="pcard" data-serial="${esc(q.serial)}"><div class="pc-head"></div><div class="pc-alerts"></div><div class="pc-off"></div>
     <div class="pc-view"><img alt="${t("Camera")}" hidden><span class="muted">${t("No picture")}</span><em>LIVE</em></div>
     <div class="pc-side"><div class="pc-job"></div><div class="pc-climate"></div></div><div class="pc-ams"></div></section>`).join("") ||
     `<section>${t("No printer found in the Bambu Lab integration.")}</section>`);
@@ -635,10 +652,13 @@ function renderPrinters(queues, live) {
     const s = live[n], card = $("printers").children[n], part = name => card.querySelector(`.pc-${name}`);
     render(part("head"), cardHead(q, s));
     render(part("alerts"), cardAlerts(q, s));
+    const off = s.print_status === "offline";
+    card.classList.toggle("off", off);
+    render(part("off"), off ? cardOff(s) : "");
     render(part("job"), cardJob(q, s));
     render(part("climate"), cardTiles(s));
     render(part("ams"), cardAms(s));
-    if (!$("print").hidden && !document.hidden) loadPicture(part("view"), q, s);
+    if (!off && !$("print").hidden && !document.hidden) loadPicture(part("view"), q, s);
   });
 }
 function loadPicture(view, q, s) {
@@ -662,12 +682,17 @@ function loadPicture(view, q, s) {
   load(!!s.camera_on);
 }
 
+// A refusal the user can overrule is asked again.
 async function printerAction(serial, action, value) {
   const buttons = [...document.querySelectorAll(`.pcard[data-serial="${serial}"] button:enabled, #sheet-body button:enabled`)];
   const error = $("sheet").open ? "sheet-error" : "printer-error";
   buttons.forEach(b => { b.disabled = true; });
   try {
-    await api(`api/printers/${serial}/control`, { json: { action, value } });
+    const path = `api/printers/${serial}/control`;
+    await api(path, { json: { action, value } }).catch(err => {
+      if (!err.confirm) throw err;
+      if (confirm(`${tr(err.message)}\n\n${t("Switch off anyway?")}`)) return api(path, { json: { action, value, confirmed: true } });
+    });
     showError("", error);
   } catch (err) { showError(err, error); }
   buttons.forEach(b => { b.disabled = false; });
@@ -678,6 +703,10 @@ $("printers").onclick = e => {
   if (!d) return;
   const serial = button.closest(".pcard").dataset.serial;
   if (d.toggle) printerAction(serial, `${d.toggle}_${button.getAttribute("aria-pressed") === "true" ? "off" : "on"}`);
+  else if ("power" in d) {
+    const on = liveStatus[serial].power.on, name = liveNames[serial];
+    if (!on || confirm(t("Really switch off {name}?", { name }))) printerAction(serial, on ? "power_off" : "power_on");
+  } else if (d.lamp) { const lamp = liveStatus[serial].lights[d.lamp]; printerAction(serial, "extra_light", { entity: lamp.entity, on: !lamp.on }); }
   else if (d.speed) printerAction(serial, "speed", d.speed);
   else if (d.control) { if (d.control !== "stop" || confirm(t("Stop this print? It cannot be resumed."))) printerAction(serial, d.control); }
   else if (d.tile) openTile(serial, d.tile);
@@ -796,7 +825,8 @@ async function loadPipeline() {
   if ($("pipeline-page").hidden && $("print").hidden) return;
   const live = await Promise.all(queues.map(async q => {
     const [status, list] = await Promise.all([api(`api/printers/${q.serial}/status`).catch(() => ({})), printerTrays(q.serial)]);
-    return { ...status, trays: list };
+    // The plug knows it at once, the Bambu Lab integration only after a while.
+    return { ...status, ...(status.power?.on === false && { print_status: "offline" }), trays: list };
   }));
   const none = `<section>${t("No printer found in the Bambu Lab integration.")}</section>`;
   renderPrinters(queues, live);
@@ -893,7 +923,8 @@ $("pipeline-page").onclick = async e => {
     : d?.clear ? [`api/pipeline/${d.clear}`, { method: "DELETE" }]
     : d?.deleteJob ? [`api/jobs/${d.deleteJob}`, { method: "DELETE" }]
     : d && "deleteJobs" in d ? ["api/jobs", { method: "DELETE" }]
-    : d?.requeue ? [`api/jobs/${d.requeue}/print`, { json: { printer: $("printer").value } }] : null;
+    // The tray mapping belongs to the printer of the job.
+    : d?.requeue ? [`api/jobs/${d.requeue}/print`, { json: { printer: d.printer || $("printer").value } }] : null;
   if (!request) return;
   const question = d.clear ? "Remove all prints from the pipeline? The printer is not stopped."
     : "current" in d ? "Remove this print from the pipeline? The printer is not stopped."
@@ -1051,6 +1082,121 @@ function loadFiles() {
   });
 }
 $("files-btn").onclick = loadFiles;
+
+// --- entity fields ---
+
+// Text fields with completion, as in Home Assistant. items: [{id, name}]; save(values) stores the new choice.
+function entityFields(box, { items, values, multi, label, accept, likely = () => false, save }) {
+  const root = document.createElement("div"), rows = () => multi ? [...values, ""] : [values[0] || ""];
+  const nameOf = id => items.find(i => i.id === id)?.name || "";
+  box.replaceChildren(root);
+  function draw() {
+    root.innerHTML = rows().map((v, i) => `<div class="entity"><input type="text" data-i="${i}" value="${esc(v)}" placeholder="${t("Type a name or an entity")}" aria-label="${esc(label)}"
+      role="combobox" aria-expanded="false" autocomplete="off" autocapitalize="off" spellcheck="false">` +
+      (v ? `<button type="button" class="secondary" data-clear-entity="${i}" aria-label="${t("Remove")}" title="${t("Remove")}">✕</button><span class="muted">${esc(nameOf(v))}</span>` : "") + `<div class="matches"></div></div>`).join("");
+  }
+  async function commit(i, value) {
+    const next = rows();
+    next[i] = value;
+    const unique = [...new Set(next.filter(Boolean))];
+    if (unique.join() !== values.join() && await save(unique)) values = unique;
+    draw();
+  }
+  const matchesOf = input => input.parentElement.querySelector(".matches");
+  function close(input) { matchesOf(input).innerHTML = ""; input.setAttribute("aria-expanded", false); }
+  function open(input) {
+    const own = rows()[input.dataset.i], text = input.value === own ? "" : input.value.toLowerCase();  // unchanged: show all
+    const words = text.split(/\s+/).filter(Boolean), found = items.filter(i => (i.id === own || !values.includes(i.id)) && words.every(w => `${i.name} ${i.id}`.toLowerCase().includes(w)))
+      .sort((a, b) => likely(b) - likely(a));
+    matchesOf(input).innerHTML = found.slice(0, 8).map((i, n) => `<button type="button" tabindex="-1" data-choose="${esc(i.id)}" class="${n ? "" : "first"}"><b>${esc(i.name)}</b><span class="muted">${esc(i.id)}</span></button>`).join("") +
+      (found.length > 8 ? `<p class="muted">${t("{n} more, type to narrow down", { n: found.length - 8 })}</p>` : found.length ? "" : `<p class="muted">${t("Nothing found.")}</p>`);
+    input.setAttribute("aria-expanded", true);
+  }
+  root.addEventListener("focusin", e => { if (e.target.dataset.i) { e.target.select(); open(e.target); } });
+  root.addEventListener("input", e => open(e.target));
+  root.addEventListener("focusout", e => {
+    const input = e.target, i = input.dataset.i;
+    if (!i || !input.isConnected) return;
+    const text = input.value.trim(), old = rows()[i];
+    close(input);
+    if (text !== old && (!text || accept.test(text))) commit(i, text); else input.value = old;  // incomplete text is dropped
+  });
+  root.addEventListener("mousedown", e => { if (e.target.closest(".matches")) e.preventDefault(); });  // the field keeps the focus
+  root.addEventListener("click", e => {
+    const d = e.target.closest("button")?.dataset;
+    if (d?.choose) commit(e.target.closest(".entity").querySelector("input").dataset.i, d.choose);
+    else if (d?.clearEntity) commit(d.clearEntity, "");
+  });
+  root.addEventListener("keydown", e => {
+    const input = e.target;
+    if (!input.dataset.i) return;
+    const list = [...matchesOf(input).querySelectorAll("button")], at = list.findIndex(b => b.classList.contains("first"));
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!list.length) return;
+      list[at]?.classList.remove("first");
+      list[(at + (e.key === "ArrowDown" ? 1 : -1) + list.length) % list.length].classList.add("first");
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      if (!input.value.trim() || !list.length) input.blur(); else commit(input.dataset.i, list[at].dataset.choose);
+    } else if (e.key === "Escape") { input.value = rows()[input.dataset.i]; input.blur(); }
+  });
+  draw();
+}
+
+// --- power plug and lights ---
+
+const switchError = err => showError(err, "switch-error");
+let switches = { plugs: {}, lights: [] };
+async function saveSwitches(change) {
+  switchError("");
+  try { switches = await api("api/switches", { json: { ...switches, ...change } }); poll(); return true; } catch (err) { switchError(err); return false; }
+}
+async function loadSwitches() {
+  if (!meta.printers) return;  // loadMeta calls again
+  switchError("");
+  const [saved, found] = await Promise.all([api("api/switches"), api("api/entities").catch(err => { switchError(err); return []; })]);  // typing works without the list
+  switches = saved;
+  const items = found.map(e => ({ id: e.entity, name: e.name }));
+  $("switch-list").innerHTML = meta.printers.map(p => `<h3>${t("Power plug")}: ${esc(p.name)}</h3><div></div>`).join("") + `<h3>${t("Additional lights")}</h3><div></div>`;
+  const boxes = $("switch-list").querySelectorAll(":scope > div");
+  meta.printers.forEach((p, n) => entityFields(boxes[n], { items: items.filter(i => !i.id.startsWith("light.")), values: [switches.plugs[p.serial]].filter(Boolean),
+    label: `${t("Power plug")}: ${p.name}`, accept: /^(switch|input_boolean)\.[a-z0-9_]+$/, likely: i => /druck|print|3d|bambu/i.test(`${i.name} ${i.id}`),
+    save: ([entity]) => saveSwitches({ plugs: { ...switches.plugs, [p.serial]: entity || "" } }) }));
+  entityFields(boxes[boxes.length - 1], { items, values: switches.lights, multi: true, label: t("Additional lights"), accept: /^(light|switch|input_boolean)\.[a-z0-9_]+$/,
+    likely: i => i.id.startsWith("light."), save: lights => saveSwitches({ lights }) });
+}
+
+// --- notifications ---
+
+const notifyError = err => showError(err, "notify-error"), notifyForm = $("notify-form"), KINDS = ["finished", "error", "pause", "start"];
+let phones = [];
+async function saveNotify(chosen) {
+  notifyError("");
+  try {
+    await api("api/notify", { json: { phones: chosen.map(p => p.replace("notify.", "")), ...Object.fromEntries(KINDS.map(k => [k, notifyForm.elements[k].checked])) } });
+    phones = chosen;
+    $("notify-test").disabled = !phones.length;
+    return true;
+  } catch (err) { notifyError(err); return false; }
+}
+async function loadNotify() {
+  const saved = await api("api/notify");
+  phones = saved.phones.map(p => `notify.${p}`);
+  for (const kind of KINDS) notifyForm.elements[kind].checked = saved[kind];
+  $("notify-test").disabled = !phones.length;
+  entityFields($("notify-phones"), { items: saved.available.map(p => ({ id: `notify.${p.action}`, name: p.name })), values: phones, multi: true, label: t("Phones"), accept: /^notify\.[a-z0-9_]+$/, save: saveNotify });
+}
+notifyForm.onsubmit = e => e.preventDefault();
+notifyForm.onchange = e => { if (KINDS.includes(e.target.name)) saveNotify(phones); };
+$("notify-test").onclick = async e => {
+  notifyError("");
+  try {
+    await api("api/notify/test", { json: {} });
+    e.target.textContent = t("Sent.");
+    setTimeout(() => { e.target.textContent = t("Send a test message"); }, 2000);
+  } catch (err) { notifyError(err); }
+};
 
 // --- MakerWorld ---
 

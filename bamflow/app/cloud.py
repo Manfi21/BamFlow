@@ -1,6 +1,7 @@
 """Bambu cloud account: login (password, email code, 2FA), synced slicer presets, MakerWorld downloads."""
 
 import json
+import logging
 import os
 import re
 from collections.abc import Callable
@@ -13,6 +14,7 @@ import aiohttp
 SLICER_VERSION = os.environ.get("BAMBU_SLICER_VERSION", "1.10.0.89")
 HEADERS = {"User-Agent": "ha_slicer_app", "Content-Type": "application/json"}
 TIMEOUT = aiohttp.ClientTimeout(total=60)
+log = logging.getLogger(__name__)
 
 
 class CloudError(Exception):
@@ -24,9 +26,23 @@ class BambuCloud:
         """shared returns the login of ha-bambulab ({} if there is none)."""
         self.store = store
         self.shared = shared
-        self.state = json.loads(store.read_text()) if store.exists() else {}
+        self.state = self._load()
         self.rejected: set[str] = set()  # expired tokens
         self.pending: dict = {}  # login step waiting for a code
+
+    def _load(self) -> dict:
+        """Saved login; without a readable one the user logs in again."""
+        if not self.store.exists():
+            return {}
+        try:
+            state = json.loads(self.store.read_text())
+            if isinstance(state, dict) and state.get("token"):
+                return state
+            reason = "no login in it"
+        except (OSError, ValueError) as err:
+            reason = str(err)
+        log.warning("%s unreadable, please log in again: %s", self.store.name, reason)
+        return {}
 
     @property
     def account(self) -> dict:
@@ -45,8 +61,10 @@ class BambuCloud:
 
     def _save(self, token: str, region: str, email: str) -> None:
         self.state = {"token": token, "region": region, "email": email}
-        self.store.write_text(json.dumps(self.state))
-        self.store.chmod(0o600)
+        tmp = self.store.with_suffix(".tmp")  # a crash while writing must not damage the login
+        tmp.touch(mode=0o600)
+        tmp.write_text(json.dumps(self.state))
+        tmp.replace(self.store)
         self.pending = {}
         self.rejected.clear()
 

@@ -9,20 +9,20 @@ configuration:
     name: BamFlow-Karte installieren
     description: Kopiert die Dashboard-Karte beim Start nach www, trägt sie als Dashboard-Ressource ein und hält sie aktuell. Ausschalten entfernt sie nicht.
   notify_phones:
-    name: "Benachrichtigungen: Handys"
-    description: "Notify-Aktion des Handys, mehrere mit Komma getrennt, z. B. mobile_app_pixel_9. Zu finden unter Entwicklerwerkzeuge → Aktionen nach Eingabe von notify. Leer: keine Benachrichtigungen."
+    name: "Benachrichtigungen: Handys (veraltet)"
+    description: "Nicht mehr verwendet. Einzustellen in BamFlow im Tab „Einstellungen“."
   notify_finished:
-    name: "Benachrichtigung: Druck fertig"
-    description: Mit Knopf, der bei leerer Platte den nächsten Druck der Pipeline startet.
+    name: "Benachrichtigung: Druck fertig (veraltet)"
+    description: "Nicht mehr verwendet. Einzustellen in BamFlow im Tab „Einstellungen“."
   notify_error:
-    name: "Benachrichtigung: Fehler"
-    description: Druck fehlgeschlagen oder abgebrochen, Druckerfehler, Pipeline angehalten.
+    name: "Benachrichtigung: Fehler (veraltet)"
+    description: "Nicht mehr verwendet. Einzustellen in BamFlow im Tab „Einstellungen“."
   notify_pause:
-    name: "Benachrichtigung: Druck pausiert"
-    description: Zum Beispiel, wenn das Filament leer ist.
+    name: "Benachrichtigung: Druck pausiert (veraltet)"
+    description: "Nicht mehr verwendet. Einzustellen in BamFlow im Tab „Einstellungen“."
   notify_start:
-    name: "Benachrichtigung: Druckstart und Slicen"
-    description: Druck gestartet, Slicen fertig oder fehlgeschlagen.
+    name: "Benachrichtigung: Druckstart und Slicen (veraltet)"
+    description: "Nicht mehr verwendet. Einzustellen in BamFlow im Tab „Einstellungen“."
   slicer_url:
     name: Slicer-Adresse
     description: "Nötig, wenn Home Assistant auf ARM läuft, sonst optional zum Slicen auf einem anderen Rechner: Adresse des Slicer-Dienstes, z. B. http://192.168.1.20:8098. Leer: BamFlow slict selbst (nur auf x86-Rechnern möglich)."

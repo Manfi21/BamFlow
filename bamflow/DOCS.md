@@ -38,11 +38,11 @@ The page follows the browser language (German or English) and its light or dark 
 | Print | printer status and AMS trays, model with 3D preview, plate and printer, filament (AMS trays), more settings |
 | Pipeline | live printer status, waiting prints, slice jobs, G-code in 3D (layer slider, color by filament or line type) |
 | Filament | spools of the filament library |
-| Account | Bambu login |
+| Settings | power plug, additional lights, notifications, Bambu login |
 | Log | app log and BambuStudio log per job; check it for personal data before sharing |
 
 1. Bambu account: the login of ha-bambulab is used if it has one. Otherwise, or for another account, log in in the tab
-   **Account** (password, then e-mail or authenticator code). Accounts made with Google, Apple or Facebook: leave the password
+   **Settings** (password, then e-mail or authenticator code). Accounts made with Google, Apple or Facebook: leave the password
    empty, Bambu sends a code by e-mail.
    Only the token is stored (`/data/cloud.json`); it expires after about 90 days.
 2. Tab **Print**: drop an STL/3MF, choose a model with **Search MakerWorld**, or paste a model URL
@@ -62,16 +62,14 @@ The page follows the browser language (German or English) and its light or dark 
 | `theme` | system | `system`, `light` or `dark` |
 | `language` | system | `system`, `en` or `de` |
 | `install_card` | off | install the [dashboard card](#dashboard-card) at the start and keep it up to date |
-| `notify_phones` | empty | notify actions of the phones, see [Notifications](#notifications) |
-| `notify_finished`, `notify_error`, `notify_pause` | on | see [Notifications](#notifications) |
-| `notify_start` | off | see [Notifications](#notifications) |
 | `slicer_url`, `slicer_key` | empty | slice on another computer, see [Slicer service](#slicer-service) |
 | `keep_jobs` | 10 | finished slice jobs kept with sliced file and slicer log |
 | `keep_models` | 20 | uploaded and downloaded models kept |
 
-Everything else is read from Home Assistant or set in the app. Restart the app after a change.
+Restart the app after a change. Power plug, additional lights, notifications and the Bambu login are in the tab **Settings** of
+BamFlow and count at once; entities and phones are completed while typing.
 
-Home Assistant backups contain the configuration, the chosen presets and the Bambu login. Models, slice jobs, the pipeline and the
+Home Assistant backups contain the configuration and settings, the chosen presets and the Bambu login. Models, slice jobs, the pipeline and the
 log are left out; after a restore they are empty.
 
 ## Copies
@@ -103,16 +101,14 @@ One queue per printer, kept across restarts.
 
 BamFlow sends notifications to phones with the Home Assistant companion app. No automation is needed.
 
-1. Developer tools → Actions: type `notify` and note the action of the phone, e.g. `notify.mobile_app_pixel_9`.
-2. App page → Configuration → **Notifications: phones**: enter the name, several separated by commas.
-3. Choose the notifications, save and restart the app.
+Settings tab → **Notifications**: type the phones and choose when to send. Changes count at once; **Send a test message** checks them.
 
-| Option | Default | Sent when |
+| Notification | Default | Sent when |
 |---|---|---|
-| `notify_finished` | on | a print has finished; if another one is waiting: its name, print time and weight, and the button **Plate is empty, print next** |
-| `notify_error` | on | a print failed or was canceled, printer error (print error, HMS) with code and text, pipeline stopped with the reason |
-| `notify_pause` | on | the printer pauses |
-| `notify_start` | off | a print has started, slicing has finished or failed |
+| Print finished | on | a print has finished; if another one is waiting: its name, print time and weight, and the button **Plate is empty, print next** |
+| Error or canceled print | on | a print failed or was canceled, printer error (print error, HMS) with code and text, pipeline stopped with the reason |
+| Print paused | on | the printer pauses |
+| Print started, slicing finished | off | a print has started, slicing has finished or failed |
 
 - Applies to all printers of ha-bambulab, also to prints that were not started by BamFlow.
 - The button only starts the print named in the notification. If the start is refused (e.g. other material in the tray),
@@ -165,10 +161,10 @@ On the x86-64 computer. `V` is the version shown on the app page of BamFlow in H
 echo "SLICER_KEY=$(openssl rand -hex 16)" > ~/bamflow-slicer.env && chmod 600 ~/bamflow-slicer.env
 cat ~/bamflow-slicer.env
 
-V=0.4.0-beta7
+V=0.4.0-beta11
 docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
   ghcr.io/manfi21/bamflow:$V /venv/bin/python -m app.remote
-docker logs bamflow-slicer  # "BamFlow slicer service 0.4.0-beta7 started"
+docker logs bamflow-slicer  # "BamFlow slicer service 0.4.0-beta11 started"
 ```
 
 In Home Assistant: BamFlow → Configuration, then restart the app:
@@ -186,7 +182,7 @@ App and service must have the same version, otherwise BamFlow refuses to slice a
 the app, on the x86-64 computer:
 
 ```bash
-V=0.4.0-beta7  # new version of the app
+V=0.4.0-beta11  # new version of the app
 docker pull ghcr.io/manfi21/bamflow:$V && docker rm -f bamflow-slicer
 docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
   ghcr.io/manfi21/bamflow:$V /venv/bin/python -m app.remote

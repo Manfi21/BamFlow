@@ -51,7 +51,7 @@ Home Assistant, queues the prints and starts them through the Bambu Lab integrat
 | Print queue | one per printer, kept across restarts, stops after a failed print |
 | Check before printing | G-code in 3D by layer, print time, filament use, slicer warnings |
 | Filament library | spools of the Bambu account, warning when a spool does not hold enough |
-| Notifications | print finished with a button for the next print, errors, pause, start; chosen in the app configuration |
+| Notifications | print finished with a button for the next print, errors, pause, start; chosen in the settings |
 | Home Assistant | sensors and buttons through MQTT for own automations |
 | Interface | German and English, light and dark, phone and desktop |
 

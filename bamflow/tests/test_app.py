@@ -183,6 +183,18 @@ class RenderTest(unittest.TestCase):
         self.assertEqual((front[0, 0], front[7, 7], set(front.ravel())), (1, -1, {-1, 1}))
 
 
+class CloudStoreTest(unittest.TestCase):
+    def test_damaged_login_does_not_stop_the_app(self):
+        with tempfile.TemporaryDirectory() as d:
+            store = Path(d) / "cloud.json"
+            for text in ("", "{\"token\": \"a", "[]", "{}"):
+                store.write_text(text)
+                self.assertFalse(BambuCloud(store).logged_in, text)
+            BambuCloud(store)._save("t", "global", "e")
+            self.assertEqual((BambuCloud(store).account["token"], store.stat().st_mode & 0o777), ("t", 0o600))
+            self.assertEqual([p.name for p in Path(d).iterdir()], ["cloud.json"])
+
+
 class LogTest(unittest.TestCase):
     def test_entries_newest_first_with_traceback_and_rotated_file(self):
         with tempfile.TemporaryDirectory() as d:

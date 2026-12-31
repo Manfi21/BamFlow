@@ -18,7 +18,7 @@ from pathlib import Path
 
 import aiohttp
 
-from .ha_api import DOMAIN, PrinterError, find_printer_devices, get_devices, get_entities, websocket, _supervisor_url
+from .ha_api import DOMAIN, PrinterError, find_printer_devices, get_devices, get_entities, get_states, websocket, _supervisor_url
 
 STORAGE = Path(os.environ.get("HA_STORAGE", "/homeassistant/.storage"))
 CACHE_ROOT = Path(os.environ.get("HA_CACHE_ROOT", "/media/ha-bambulab"))  # ha-bambulab file cache (v3.x): <media>/ha-bambulab/<serial>/prints
@@ -557,6 +557,19 @@ async def notify(name: str, data: dict) -> None:
         async with s.post(f"{_supervisor_url()}/core/api/services/notify/{name}", json=data) as r:
             if r.status != 200:
                 raise PrinterError(f"notify.{name}: HTTP {r.status} {(await r.text())[:200]}")
+
+
+async def phones() -> list[dict]:
+    """Notify actions of the companion apps with the name of the device."""
+    async with aiohttp.ClientSession(headers=_headers(), timeout=aiohttp.ClientTimeout(total=20)) as s:
+        async with s.get(f"{_supervisor_url()}/core/api/services") as r:
+            if r.status != 200:
+                raise PrinterError(f"Home Assistant is not reachable: HTTP {r.status}")
+            services = next((d["services"] for d in await r.json() if d["domain"] == "notify"), {})
+    titles = {"mobile_app_" + re.sub(r"[^a-z0-9]+", "_", e.get("title", "").lower()).strip("_"): e["title"]
+              for e in _config_entries() if e["domain"] == "mobile_app" and e.get("title")}
+    names = [n for n in services if n.startswith("mobile_app_")]
+    return [{"action": n, "name": titles.get(n) or n.removeprefix("mobile_app_").replace("_", " ")} for n in sorted(names)]
 
 
 async def mqtt_credentials() -> dict:

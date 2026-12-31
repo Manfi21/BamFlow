@@ -20,6 +20,7 @@ from .notify import Notifier
 from .pipeline import Pipeline
 from .profiles import CLOUD_TYPES, Profiles
 from .remote import VERSION, RemoteError, RemoteSlicer
+from .switches import Switches, available
 
 DATA = Path(os.environ.get("BAMBU_DATA", "/data"))
 PROFILES_DIR = Path(os.environ.get("BAMBU_PROFILES", "/opt/bambustudio/resources/profiles"))
@@ -58,6 +59,11 @@ class App:
         self.cloud_cache: tuple[float, dict] = (0.0, {})
         self.pipeline = Pipeline(DATA / "pipeline", self.on_pipeline)
         self.notifier = Notifier(options, self.pipeline)
+        if saved := _read_json(DATA / "notify.json"):
+            self.notifier.change(saved)
+        else:  # taken over once from the configuration page, where it was up to 0.3
+            _write_json(DATA / "notify.json", self.notifier.saved())
+        self.switches = Switches(_read_json(DATA / "switches.json"))
         self.entities = Entities(VERSION, self.on_select, self.print_last, self.pipeline.release)
 
     # --- presets -----------------------------------------------------------------------------------------------
@@ -176,8 +182,7 @@ class App:
     def save_job(self, job: dict) -> None:
         path = DATA / "jobs" / job["id"] / "job.json"
         path.parent.mkdir(exist_ok=True)
-        _write_json(path.with_suffix(".tmp"), job)
-        path.with_suffix(".tmp").replace(path)
+        _write_json(path, job)
 
     def delete_jobs(self, ids: list[str]) -> None:
         for job_id in ids:
@@ -514,7 +519,9 @@ def _read_json(path: Path) -> dict:
 
 
 def _write_json(path: Path, data: dict) -> None:
-    path.write_text(json.dumps(data, indent=1))
+    tmp = path.with_name(f"{path.name}.tmp")  # a crash while writing must not damage the file
+    tmp.write_text(json.dumps(data, indent=1))
+    tmp.replace(path)
 
 
 def _prune(directory: Path, keep: int, used: set[str] = frozenset()) -> None:
@@ -638,6 +645,45 @@ async def save_own_preset(request):
 async def delete_own_preset(request):
     await request.app[APP].delete_own(request.query["name"])
     return web.json_response({"status": "ok"})
+
+
+@routes.get("/api/notify")
+async def notify_settings(request):
+    saved = request.app[APP].notifier.saved()
+    found = await ha.phones()
+    missing = [{"action": p, "name": p} for p in saved["phones"] if p not in {f["action"] for f in found}]
+    return web.json_response(dict(saved, available=found + missing))
+
+
+@routes.post("/api/notify")
+async def save_notify(request):
+    saved = request.app[APP].notifier.change(await request.json())
+    _write_json(DATA / "notify.json", saved)
+    return web.json_response(saved)
+
+
+@routes.post("/api/notify/test")
+async def test_notify(request):
+    await request.app[APP].notifier.test()
+    return web.json_response({"status": "ok"})
+
+
+@routes.get("/api/entities")
+async def entities(request):
+    return web.json_response(await available())
+
+
+@routes.get("/api/switches")
+async def switches(request):
+    return web.json_response(request.app[APP].switches.saved())
+
+
+@routes.post("/api/switches")
+async def save_switches(request):
+    body = await request.json()
+    saved = request.app[APP].switches.change(body.get("plugs") or {}, body.get("lights") or [])
+    _write_json(DATA / "switches.json", saved)
+    return web.json_response(saved)
 
 
 @routes.post("/api/settings")
@@ -942,7 +988,9 @@ async def job_gcode(request):
 
 @routes.get("/api/printers/{serial}/status")
 async def printer_status(request):
-    return web.json_response(await ha.live_status(request.match_info["serial"]))
+    serial = request.match_info["serial"]
+    status, switches = await asyncio.gather(ha.live_status(serial), request.app[APP].switches.status(serial))
+    return web.json_response(status | switches)
 
 
 @routes.get("/api/printers/{serial}/trays")
@@ -998,11 +1046,20 @@ async def printer_file_image(request):
 
 @routes.post("/api/printers/{serial}/control")
 async def printer_control(request):
+    app: App = request.app[APP]
+    serial = request.match_info["serial"]
     body = await request.json() if request.can_read_body else {}
     value = body.get("value")
+    if body.get("action") in ("power_on", "power_off"):
+        current = app.pipeline.state(serial)["current"]
+        await app.switches.power(serial, body["action"] == "power_on", bool(current) and current["state"] == "uploading", body.get("confirmed") is True)
+        return web.json_response({"status": "ok"})
+    if body.get("action") == "extra_light":
+        await app.switches.light(value["entity"], value["on"] is True)
+        return web.json_response({"status": "ok"})
     if body.get("action") == "filament" and isinstance(value, dict):
-        value["filament"] = request.app[APP].profiles.filaments().get(value.get("id"))
-    await ha.control(request.match_info["serial"], body.get("action", ""), value)
+        value["filament"] = app.profiles.filaments().get(value.get("id"))
+    await ha.control(serial, body.get("action", ""), value)
     return web.json_response({"status": "ok"})
 
 
@@ -1099,9 +1156,8 @@ async def start_background(webapp: web.Application) -> None:
              asyncio.create_task(app.check_slicer())]
     if app.install_card:
         tasks.append(asyncio.create_task(card.run()))
-    if app.notifier.phones:
-        tasks.append(asyncio.create_task(app.notifier.run()))
     if os.environ.get("SUPERVISOR_TOKEN"):
+        tasks.append(asyncio.create_task(app.notifier.run()))
         tasks.append(asyncio.create_task(app.ha_entities()))
     webapp[TASKS] = tasks
 

@@ -95,13 +95,16 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .pcard { --text: light-dark(#222, #eee); color: var(--text); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
 .pc-head, .pc-alerts, .pc-ams { grid-column: 1 / -1; } .pc-alerts:empty, .pc-ams:empty { display: none; }
-.pc-head { display: flex; align-items: center; gap: 12px; } .pc-head h2 { margin: 0; font-size: 20px; }
+.pc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; } .pc-head h2 { margin: 0; font-size: 20px; }
 .state[data-kind] { font-weight: 600; color: var(--accent); } .state[data-kind=run] { background: var(--fill); color: var(--on-fill); }
 .state[data-kind=warn] { color: var(--warn); } .state[data-kind=err] { color: var(--err); } .state[data-kind=off] { color: var(--muted); }
-.pc-tools { display: flex; gap: 8px; margin-left: auto; }
+.round:disabled { opacity: .4; } .pc-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
 .round { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border-radius: 50%; background: var(--soft); color: var(--muted); }
 .round[aria-pressed=true] { background: var(--fill); color: var(--on-fill); }
 .pc-alert { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--soft); color: var(--err); } .pc-alert + .pc-alert { margin-top: 8px; }
+.pc-off { display: none; } .pcard.off .pc-off { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 18px; border-radius: 12px; background: var(--soft); }
+.pc-off .icon { width: 32px; height: 32px; color: var(--muted); } .pc-off > div { display: grid; flex: 1; min-width: 160px; } .pc-off b { font-size: 16px; }
+.pcard.off .pc-view, .pcard.off .pc-side { display: none; } .pcard.off .pc-ams { opacity: .5; }
 .pc-view { position: relative; display: grid; place-items: center; min-height: 240px; border-radius: 12px; background: var(--soft); overflow: hidden; }
 .pc-view img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; } .pc-view.live img { object-fit: cover; }
 .pc-view em { display: none; position: absolute; top: 10px; left: 10px; padding: 2px 8px; border-radius: 6px; background: rgb(0 0 0 / .6); color: #fff; font: 600 11px system-ui; letter-spacing: .06em; }
@@ -147,6 +150,12 @@ button.danger { background: transparent; color: var(--err); border-color: var(--
 #sheet-title { min-width: 0; overflow-wrap: anywhere; } .file-plate { display: flex; align-items: center; gap: 12px; color: inherit; } .file-plate img { width: 110px; border-radius: 10px; background: var(--soft); }
 #sheet .trays { display: grid; grid-template-columns: repeat(auto-fill, minmax(56px, 1fr)); gap: 6px; } #sheet .trays .chip { min-width: 0; padding: 6px 2px; font-size: 12px; text-align: center; }
 #file-form .warn:empty { display: none; }
+#notify-form { margin-bottom: 14px; } #notify-form label { display: flex; align-items: center; margin: 0; padding: 6px 0; }
+#switch-list h3, #notify-form h3 { margin: 16px 0 6px; font-size: 14px; }
+.entity { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; margin-bottom: 8px; } .entity > .muted { grid-column: 1; padding-left: 10px; font-size: 13px; }
+.entity > button { padding: 0 14px; } .entity > input:not(:has(+ button)) { grid-column: 1 / -1; } .matches { grid-column: 1 / -1; } .matches b, .matches .muted { display: block; overflow-wrap: anywhere; }
+.matches { display: grid; } .matches:not(:empty) { margin-top: 4px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; } .matches p { margin: 0; padding: 8px 12px; }
+.matches button { padding: 8px 12px; border: 0; border-radius: 0; border-bottom: 1px solid var(--line); background: var(--soft); color: inherit; text-align: left; } .matches button:hover, .matches button.first { background: var(--card); box-shadow: inset 3px 0 var(--accent); }
 .file-icon { display: grid; place-items: center; color: var(--muted); }
 #sheet { width: min(420px, 94vw); height: fit-content; max-height: 88vh; padding: 20px; color: light-dark(#222, #eee); }
 #sheet .head { align-items: center; margin-bottom: 8px; } #sheet .head h2 { margin: 0; } #sheet form { display: grid; gap: 14px; } #sheet form p { margin: 0; }

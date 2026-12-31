@@ -31,6 +31,7 @@ class Pipeline:
             log.warning("pipeline.json unreadable, starting fresh: %s", err)
             self.queues = {}
         self.tasks: set[asyncio.Task] = set()
+        self.poll_errors: dict[str, str] = {}  # last error per printer, logged once
         for q in self.queues.values():
             if q["current"] and q["current"]["state"] == "uploading":
                 self._halt(q, "app restarted during the print start, check the printer")
@@ -173,37 +174,40 @@ class Pipeline:
 
     async def poll(self) -> None:
         for serial, q in list(self.queues.items()):
-            item = q["current"]
-            if not item or item["state"] != "printing":
-                continue
-            status = await ha.print_status(serial)
-            if q["current"] is not item:  # removed while waiting for HA
-                continue
-            if status in ACTIVE:
-                if item["seen"]:
-                    continue
-                item["seen"] = True
-            elif status in FREE and item["seen"]:
-                if status == "finish":
-                    self._delete(item)
-                    q["current"], q["last_finished"] = None, item["name"]
-                    log.info("print finished: %s, plate %s", item["name"], item["plate"])
-                else:
-                    self._halt(q, f"{STOPPED} (status: {status})")
-            elif status in FREE and time.time() - item["started"] > START_TIMEOUT_S:
-                self._halt(q, "printer did not start the print")
+            try:
+                await self._poll_printer(serial, q)
+                self.poll_errors.pop(serial, None)
+            except Exception as err:  # HA restarting, or only this printer: keep the state, try again
+                reason = str(err) or type(err).__name__
+                if self.poll_errors.get(serial) != reason:
+                    log.warning("printer status of %s: %s", serial, reason)
+                self.poll_errors[serial] = reason
+
+    async def _poll_printer(self, serial: str, q: dict) -> None:
+        item = q["current"]
+        if not item or item["state"] != "printing":
+            return
+        status = await ha.print_status(serial)
+        if q["current"] is not item:  # removed while waiting for HA
+            return
+        if status in ACTIVE:
+            if item["seen"]:
+                return
+            item["seen"] = True
+        elif status in FREE and item["seen"]:
+            if status == "finish":
+                self._delete(item)
+                q["current"], q["last_finished"] = None, item["name"]
+                log.info("print finished: %s, plate %s", item["name"], item["plate"])
             else:
-                continue  # start pending, or printer offline/unknown
-            await self._save(serial)
+                self._halt(q, f"{STOPPED} (status: {status})")
+        elif status in FREE and time.time() - item["started"] > START_TIMEOUT_S:
+            self._halt(q, "printer did not start the print")
+        else:
+            return  # start pending, or printer offline/unknown
+        await self._save(serial)
 
     async def run(self) -> None:
-        last = ""
         while True:
-            try:
-                await self.poll()
-                last = ""
-            except Exception as err:  # HA restarting: keep the state, try again
-                if str(err) != last:
-                    log.warning("printer status: %s", err)
-                last = str(err)
+            await self.poll()
             await asyncio.sleep(POLL_S)

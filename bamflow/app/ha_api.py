@@ -83,6 +83,11 @@ async def get_entities() -> list[dict]:
     return await _registry("config/entity_registry/list")
 
 
+async def get_states() -> list[dict]:
+    """States of all entities. Not through REST: /api/states fails as a whole if one integration has an invalid state."""
+    return await _ws_command("get_states")
+
+
 def find_printer_devices(entries: list[dict], devices: list[dict]) -> list[dict]:
     """Match bambu_lab config entries to their devices. Pure logic, no I/O."""
     result = []
