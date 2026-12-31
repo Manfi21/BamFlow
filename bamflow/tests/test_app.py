@@ -116,6 +116,11 @@ class PreviewTest(unittest.TestCase):
         <plate><metadata key="plater_id" value="1"/><metadata key="plater_name" value="A &amp; B"/><model_instance>
         <metadata key="object_id" value="3"/><metadata key="instance_id" value="0"/></model_instance></plate></config>"""
 
+    def test_bed_area(self):
+        self.assertEqual(slicer.bed_area({"printable_area": ["0x0", "350x0", "350x320", "0x320"]}), [0, 0, 350, 320])
+        for bad in ({}, {"printable_area": []}, {"printable_area": ["x"]}, {"printable_area": None}):
+            self.assertIsNone(slicer.bed_area(bad))
+
     def test_plate_mesh_and_image(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "x.3mf"

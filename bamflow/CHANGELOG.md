@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0-beta14
+
+- 3D previews show the whole print bed of the printer with its size, and the model where it is placed on it
+- G-code preview: shows the prime line of the start code
+
+## 0.4.0-beta13
+
+- MakerWorld search: `#tag` finds models by tag, `@name` finds users with all their models
+- MakerWorld search: an opened model shows its tags and a button for all models of its author; sorting by downloads, likes or date
+- MakerWorld search: "Back" returns to the earlier results
+
 ## 0.4.0-beta12
 
 - Limits: files over 512 MB, 3MF files with too large content and files that would fill the storage are refused with a clear message

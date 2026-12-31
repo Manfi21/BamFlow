@@ -1,5 +1,6 @@
 // Extrusion lines of BambuStudio G-code (relative or absolute E, arcs, tool changes).
 const MAX_SEGMENTS = 3000000;  // about 80 MB in the browser
+const PRIME_MAX_Z = 1;
 
 export class GcodeParser {
   constructor() {
@@ -35,14 +36,21 @@ export class GcodeParser {
   comment(text) {
     const m = /^; (CHANGE_LAYER|Z_HEIGHT|LAYER_HEIGHT|FEATURE)(?:: (.*))?/.exec(text);
     if (!m) return;
-    if (m[1] === "CHANGE_LAYER") this.layers.push({ z: 0, end: this.count });
+    if (m[1] === "CHANGE_LAYER") {
+      if (!this.layers.length) this.feature = -1;
+      this.layers.push({ z: 0, end: this.count });
+    }
     else if (m[1] === "Z_HEIGHT" && this.layers.length) this.layers.at(-1).z = +m[2];
     else if (m[1] === "LAYER_HEIGHT") this.height = +m[2] || this.height;
     else if (m[1] === "FEATURE") {
       const name = m[2].trim();
-      this.feature = name === "Custom" ? -1 : this.features.indexOf(name);
-      if (this.feature < 0 && name !== "Custom") this.feature = this.features.push(name) - 1;
+      this.feature = name === "Custom" ? -1 : this.featureIndex(name);
     }
+  }
+
+  featureIndex(name) {
+    const i = this.features.indexOf(name);
+    return i < 0 ? this.features.push(name) - 1 : i;
   }
 
   move(word, code) {
@@ -51,8 +59,11 @@ export class GcodeParser {
     for (const a of ["X", "Y", "Z"]) if (a in v) this.pos[a] = this.relative ? from[a] + v[a] : v[a];
     const extruded = "E" in v ? (this.relativeE ? v.E : v.E - from.E) : 0;
     if ("E" in v) this.pos.E = this.relativeE ? from.E + v.E : v.E;
-    // Start code before the first layer and custom code (purging) are not part of the model.
-    if (extruded <= 0 || !this.layers.length || this.feature < 0) return;
+    if (extruded <= 0) return;
+    if (!this.layers.length) {  // start code: the prime line is on the bed, purging happens higher and beside it
+      if (this.pos.Z > PRIME_MAX_Z) return;
+      this.feature = this.featureIndex("Priming");
+    } else if (this.feature < 0) return;  // custom code between the layers: purging into the chute
     const to = this.pos;
     if (word === "G0" || word === "G1") {
       if (from.X !== to.X || from.Y !== to.Y) this.add(from, to);
@@ -82,7 +93,7 @@ export class GcodeParser {
     this.points.set([a.X, a.Y, a.Z, b.X, b.Y, b.Z], this.count * 6);
     this.types[this.count] = this.feature;
     this.tools[this.count++] = this.tool;
-    this.layers.at(-1).end = this.count;
+    if (this.layers.length) this.layers.at(-1).end = this.count;
   }
 }
 

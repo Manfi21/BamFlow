@@ -15,6 +15,8 @@ from . import files
 # Can be overridden via BAMBU_SLICER_VERSION env var
 SLICER_VERSION = os.environ.get("BAMBU_SLICER_VERSION", "1.10.0.89")
 HEADERS = {"User-Agent": "ha_slicer_app", "Content-Type": "application/json"}
+MAX_TAGS = 20
+MAKERWORLD_SORT = ("", "downloadCount", "likeCount", "newUploads")
 TIMEOUT = aiohttp.ClientTimeout(total=60)
 log = logging.getLogger(__name__)
 
@@ -84,6 +86,8 @@ class BambuCloud:
             if r.status == 401 and token:
                 self.rejected.add(token)
                 raise CloudError("Bambu cloud token rejected, please log in again")
+            if r.status == 429:
+                raise CloudError("too many requests to the Bambu cloud, try again in a minute")
             if r.status >= 400:
                 hint = " (blocked by Cloudflare)" if "cloudflare" in text.lower() else ""
                 raise CloudError(f"{method} {url}: HTTP {r.status}{hint} {text[:200]}")
@@ -176,11 +180,29 @@ class BambuCloud:
 
     # --- MakerWorld --------------------------------------------------------------------------------------------
 
-    async def makerworld_search(self, keyword: str, offset: int) -> dict:
-        """Model search; works without login. The website itself cannot be embedded (X-Frame-Options)."""
-        data = await self._request("GET", f"{self._api()}/v1/search-service/select/design2",
-                                   params={"keyword": keyword, "limit": 24, "offset": offset})
-        return _designs(data)
+    async def makerworld_search(self, query: str, offset: int, sort: str = "") -> dict:
+        """Models by text or "#tag"; works without login. The website itself cannot be embedded (X-Frame-Options)."""
+        if query.startswith("#"):
+            query = f"tag: {query.replace('#', ' ').strip()}"  # as the website does; without the space it is a text search
+        return _designs(await self._makerworld("search-service/select/design2", offset, sort, keyword=query))
+
+    async def makerworld_uploads(self, uid: int, offset: int, sort: str = "") -> dict:
+        """All models a user has published, newest first by default."""
+        return _designs(await self._makerworld(f"design-service/published/{uid}/design", offset, sort))
+
+    async def makerworld_users(self, name: str, offset: int) -> dict:
+        data = await self._makerworld("search-service/search/user", offset, keyword=name)
+        return {"total": data.get("total", 0), "hits": [
+            {"uid": u["uid"], "name": u.get("name", ""), "handle": u.get("handle", ""), "avatar": u.get("avatar", ""),
+             "models": (u.get("MWCount") or {}).get("designCount", 0), "followers": u.get("fanCount", 0)}
+            for u in data.get("hits") or []]}
+
+    async def _makerworld(self, path: str, offset: int, sort: str = "", **params) -> dict:
+        if sort not in MAKERWORLD_SORT:
+            raise CloudError("unknown sort order")
+        if sort:
+            params["orderBy"] = sort
+        return await self._request("GET", f"{self._api()}/v1/{path}", params=dict(params, limit=24, offset=offset))
 
     async def makerworld_favorites(self, offset: int) -> dict:
         """Favorite models of the logged-in user."""
@@ -203,12 +225,18 @@ class BambuCloud:
         if not self.logged_in:
             raise CloudError("needs a Bambu account login")
 
-    async def makerworld_profiles(self, design_id: int) -> list[dict]:
-        """Print profiles of a model, most printed first."""
+    async def makerworld_model(self, design_id: int) -> dict:
+        """Author, tags and print profiles of a model, most printed first."""
         design = await self._request("GET", f"{self._api()}/v1/design-service/design/{design_id}")
-        author = (design.get("designCreator") or {}).get("uid")
+        creator = design.get("designCreator") or {}
+        author = creator.get("uid")
+        # Many authors repeat a tag in several spellings; "&" is a broken entity.
+        tags: dict[str, str] = {}
+        for tag in design.get("tags") or []:
+            if "&" not in tag:
+                tags.setdefault(tag.lower(), tag)
         profiles = sorted(design.get("instances") or [], key=lambda i: -(i.get("printCount") or 0))
-        return [{"creator": (i.get("instanceCreator") or {}).get("name", ""),
+        profiles = [{"creator": (i.get("instanceCreator") or {}).get("name", ""),
                  "by_author": author is not None and (i.get("instanceCreator") or {}).get("uid") == author,
                  "prints": i.get("printCount") or 0, "downloads": i.get("downloadCount") or 0,
                  "ratings": i.get("ratingCount") or 0,
@@ -216,6 +244,7 @@ class BambuCloud:
                  "profile_id": i.get("profileId"), "title": i.get("title", ""), "cover": i.get("cover", ""),
                  "weight_g": i.get("weight", 0), "prediction_s": i.get("prediction", 0),
                  "materials": i.get("materialCnt", 0)} for i in profiles]
+        return {"uid": author, "creator": creator.get("name", ""), "tags": list(tags.values())[:MAX_TAGS], "profiles": profiles}
 
     async def makerworld_download(self, url: str, dest_dir: Path, on_progress: Callable[[int], None]) -> Path:
         """Download the 3MF of a MakerWorld model URL (print profile from #profileId-..., else the default)."""
@@ -267,7 +296,7 @@ async def _save_body(r: aiohttp.ClientResponse, dest: Path, on_progress: Callabl
 
 def _designs(data: dict) -> dict:
     return {"total": data.get("total", 0), "hits": [
-        {"id": h["id"], "title": h.get("title", ""), "cover": h.get("cover", ""),
+        {"id": h["id"], "title": h.get("title", ""), "cover": h.get("cover") or h.get("coverUrl") or "",
          "creator": (h.get("designCreator") or {}).get("name", ""), "downloads": h.get("downloadCount", 0)}
         for h in data.get("hits") or []]}
 

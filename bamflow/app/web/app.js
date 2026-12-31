@@ -118,10 +118,10 @@ function summarize() {
 }
 function filamentRefs() { return [...document.querySelectorAll(".fil")].map(s => s.value); }
 
-$("machine").onchange = () => loadPresets().catch(showError);
+$("machine").onchange = () => { loadPresets().catch(showError); showPreview(); };
 $("process").onchange = () => { summarize(); loadTweaks().catch(showError); };
 $("bed").onchange = summarize;
-$("printer").onchange = () => { selectMachine(); loadPresets().catch(showError); };
+$("printer").onchange = () => { selectMachine(); loadPresets().catch(showError); showPreview(); };
 $("ams-btn").onclick = () => { trayCache = {}; loadMapping(); poll(); };
 $("defaults-btn").onclick = async e => {
   showError("");
@@ -175,8 +175,20 @@ function showModel(info) {
   selectPlate(plates[0]);
   loadPresets().catch(showError);
 }
+const bedText = bed => bed ? ` · ${t("Print bed {size} mm", { size: `${bed[2] - bed[0]} × ${bed[3] - bed[1]}` })}` : "";
+let preview = null;  // 3D content of the chosen plate
+async function showPreview() {
+  if (!preview) return;
+  const content = preview, machine = $("machine").value;
+  const [viewer, { bed }] = await Promise.all([import("./viewer.js"), api(`api/bed?machine=${encodeURIComponent(machine)}`).catch(() => ({}))]);
+  if (content !== preview || machine !== $("machine").value) return;
+  // Without a project (STL) the slicer puts the model in the middle.
+  const size = viewer.show($("viewer"), content, { bed, from: model.bed, plates: true, label: t("Front") });
+  $("viewer-status").textContent = `${size.join(" × ")} mm${bedText(bed)} · ${t("Drag to rotate, scroll or pinch to zoom.")}`;
+}
 async function selectPlate(n) {
   plate = n;
+  preview = null;
   const id = ++previewId, file = `api/files/${model.file_id}`, stl = model.kind === "stl";
   show("viewer", true);
   $("viewer-status").textContent = t("Loading 3D preview…");
@@ -191,8 +203,8 @@ async function selectPlate(n) {
     const viewer = await import("./viewer.js");
     const content = await viewer.load(stl ? `${file}/stl` : `${file}/mesh?plate=${n}`, stl);
     if (id !== previewId) return;
-    const size = viewer.show($("viewer"), content);
-    $("viewer-status").textContent = `${size.join(" × ")} mm · ${t("Drag to rotate, scroll or pinch to zoom.")}`;
+    preview = content;
+    await showPreview();
   } catch (err) {
     if (id !== previewId) return;
     show("viewer", !stl);
@@ -879,13 +891,13 @@ async function loadGcode() {
     if (id !== gcodeRequest) return;
     const colors = [];
     p.filaments.forEach(f => { colors[f.id - 1] = f.color; });
-    gcodeView = viewer.showGcode($("gcode-view"), g, colors);
+    gcodeView = viewer.showGcode($("gcode-view"), g, colors, t("Front"));
     slider.max = g.layers.length;  // before value, which is clamped to max
     slider.value = g.layers.length;
     slider.disabled = false;
     slider.oninput = () => {
       gcodeView.setLayer(+slider.value);
-      $("gcode-status").textContent = `${t("Layer {a} / {b}", { a: slider.value, b: g.layers.length })} · ${g.layers[slider.value - 1].z} mm` +
+      $("gcode-status").textContent = `${t("Layer {a} / {b}", { a: slider.value, b: g.layers.length })} · ${g.layers[slider.value - 1].z} mm${bedText(g.bed)}` +
         (g.truncated ? ` · ${t("G-code too large, upper layers are missing.")}` : "");
     };
     slider.oninput();
@@ -977,7 +989,7 @@ $("log-source").onchange = $("log-level").onchange = () => loadLog().catch(err =
 
 async function loadFilaments() {
   $("spools").innerHTML = "";
-  if (!meta.cloud.logged_in) { $("spool-status").textContent = t("Needs the Bambu login (tab Account)."); return; }
+  if (!meta.cloud.logged_in) { $("spool-status").textContent = t("Needs the Bambu login (tab Settings)."); return; }
   try {
     const spools = await api("api/filaments");
     $("spool-status").textContent = t("{n} spool(s) in the Bambu account", { n: spools.length });
@@ -1201,34 +1213,71 @@ $("notify-test").onclick = async e => {
 
 // --- MakerWorld ---
 
-let mwOffset = 0, mwFavorites = false;
-function mwCard(cover, title, detail, onclick, badges = "") {
+// The view on the screen: {title, url, offset, sort} for a list, {title} for a model. Earlier ones are kept with their content for "Back".
+let mwView = null;
+const mwBack = [];
+function mwCard(cover, title, detail, onclick, badges = "", kind = "") {
   const b = document.createElement("button");
+  b.className = kind;
   b.innerHTML = `<img loading="lazy" referrerpolicy="no-referrer" alt="" src="${esc(cover)}"><br>${badges}<b>${esc(title)}</b><br><span class="muted">${esc(detail)}</span>`;
   b.onclick = onclick;
   $("mw-results").append(b);
 }
-async function mwSearch(more) {
-  if (!more) { mwOffset = 0; $("mw-results").innerHTML = ""; }
-  $("mw-status").textContent = t("Loading…");
-  try {
-    const r = await api(mwFavorites ? `api/makerworld/favorites?offset=${mwOffset}`
-      : `api/makerworld/search?${new URLSearchParams({ q: $("mw-q").value, offset: mwOffset })}`);
-    r.hits.forEach(h => mwCard(h.cover, h.title, `${h.creator} · ${t("{n} downloads", { n: h.downloads.toLocaleString() })}`, () => mwProfiles(h)));
-    mwOffset += r.hits.length;
-    $("mw-status").textContent = t("{n} models", { n: r.total.toLocaleString() }) +
-      (meta.cloud.logged_in ? "" : ` · ${t("downloading needs the Bambu login")}`);
-    show("mw-more", r.hits.length && mwOffset < r.total);
-  } catch (err) { $("mw-status").textContent = tr(err.message); }
+function mwOpen(view) {
+  if (mwView) mwBack.push({ view: mwView, q: $("mw-q").value, status: $("mw-status").textContent, about: [...$("mw-about").childNodes],
+    results: [...$("mw-results").childNodes], more: !$("mw-more").classList.contains("hidden"), scroll: $("mw").scrollTop });
+  mwShow(view, { q: view.q ?? $("mw-q").value, status: "", about: [], results: [], more: false, scroll: 0 });
 }
-async function mwProfiles(hit) {
+function mwShow(view, s) {
+  mwView = view;
+  $("mw-q").value = s.q;
+  $("mw-title").textContent = view.title;
+  $("mw-status").textContent = s.status;
+  $("mw-about").replaceChildren(...s.about);
+  $("mw-results").replaceChildren(...s.results);
+  $("mw-sort").value = view.sort || "";
+  show("mw-sort", view.sort != null);
+  show("mw-back", mwBack.length);
+  show("mw-more", s.more);
+  $("mw").scrollTop = s.scroll;
+}
+async function mwLoad(view) {
+  const sort = view.sort;
+  $("mw-status").textContent = t("Loading…");
+  $("mw-more").disabled = true;
+  try {
+    const r = await api(`${view.url}offset=${view.offset}${sort ? `&sort=${sort}` : ""}`);
+    if (view !== mwView || sort !== view.sort) return;  // another view was opened meanwhile
+    r.hits.forEach(h => h.uid
+      ? mwCard(h.avatar, h.name, [`@${h.handle}`, t("{n} models", { n: h.models.toLocaleString() }), t("{n} followers", { n: h.followers.toLocaleString() })].join(" · "), () => mwUploads(h.uid, h.name), "", "mw-user")
+      : mwCard(h.cover, h.title, `${h.creator} · ${t("{n} downloads", { n: h.downloads.toLocaleString() })}`, () => mwModel(h)));
+    view.offset += r.hits.length;
+    $("mw-status").textContent = !r.total ? t("Nothing found.") : t(view.users ? "{n} users" : "{n} models", { n: r.total.toLocaleString() }) +
+      (meta.cloud.logged_in ? "" : ` · ${t("downloading needs the Bambu login")}`);
+    show("mw-more", r.hits.length && view.offset < r.total);
+  } catch (err) { if (view === mwView) $("mw-status").textContent = tr(err.message); }
+  finally { $("mw-more").disabled = false; }
+}
+function mwList(view) { mwOpen({ offset: 0, ...view }); mwLoad(mwView); }
+function mwSearch(q) {
+  const user = q.startsWith("@"), text = user ? q.slice(1).trim() : q;
+  if (!text.replace("#", "").trim()) return;
+  mwList(user ? { q, title: t("Users: {name}", { name: text }), url: `api/makerworld/users?${new URLSearchParams({ q: text })}&`, users: true }
+    : { q, title: q, url: `api/makerworld/search?${new URLSearchParams({ q })}&`, sort: "" });
+}
+function mwUploads(uid, name) { mwList({ title: t("Models by {name}", { name }), url: `api/makerworld/users/${uid}?`, sort: "" }); }
+async function mwModel(hit) {
+  const view = { title: hit.title };
+  mwOpen(view);
   $("mw-status").textContent = t("Loading print profiles…");
   try {
-    const profiles = await api(`api/makerworld/design/${hit.id}`);
-    $("mw-results").innerHTML = "";
-    show("mw-more", false);
-    $("mw-status").textContent = t("{title}: choose a print profile", hit);
-    profiles.forEach((p, i) => mwCard(p.cover, p.title, [t("{n} prints", { n: p.prints.toLocaleString() }),
+    const m = await api(`api/makerworld/design/${hit.id}`);
+    if (view !== mwView) return;
+    $("mw-status").textContent = t("Choose a print profile");
+    $("mw-about").innerHTML = (m.uid ? `<button class="secondary" data-uid="${esc(m.uid)}">${esc(t("All models by {name}", { name: m.creator }))}</button>` : "") +
+      (m.tags.length ? `<div class="mw-tags">${m.tags.map(tag => `<button class="state" data-tag="${esc(tag)}">#${esc(tag)}</button>`).join("")}</div>` : "");
+    $("mw-about").querySelectorAll("button").forEach(b => { b.onclick = () => b.dataset.uid ? mwUploads(b.dataset.uid, m.creator) : mwSearch(`#${b.dataset.tag}`); });
+    m.profiles.forEach((p, i) => mwCard(p.cover, p.title, [t("{n} prints", { n: p.prints.toLocaleString() }),
       p.rating != null && `★ ${p.rating.toLocaleString()} (${p.ratings.toLocaleString()})`, fmtTime(p.prediction_s), `${p.weight_g} g`,
       t("{n} filament(s)", { n: p.materials })].filter(Boolean).join(" · "), () => {
       $("mw-url").value = `https://makerworld.com/en/models/${hit.id}#profileId-${p.profile_id}`;
@@ -1236,13 +1285,15 @@ async function mwProfiles(hit) {
       $("mw-url-form").requestSubmit();
     }, `<span class="badges"><span class="state ${p.by_author ? "author" : ""}">${esc(p.by_author ? t("By the model author") : t("By {name}", { name: p.creator }))}</span>` +
       (!i && p.prints ? `<span class="state">${t("Most printed")}</span>` : "") + `</span>`));
-  } catch (err) { $("mw-status").textContent = tr(err.message); }
+  } catch (err) { if (view === mwView) $("mw-status").textContent = tr(err.message); }
 }
 $("mw-search-btn").onclick = () => $("mw").showModal();
 $("mw-close").onclick = () => $("mw").close();
-$("mw-form").onsubmit = e => { e.preventDefault(); mwFavorites = false; mwSearch(false); };
-$("mw-fav").onclick = () => { mwFavorites = true; mwSearch(false); };
-$("mw-more").onclick = () => mwSearch(true);
+$("mw-form").onsubmit = e => { e.preventDefault(); mwSearch($("mw-q").value.trim()); };
+$("mw-fav").onclick = () => mwList({ q: "", title: t("My favorites"), url: "api/makerworld/favorites?" });
+$("mw-more").onclick = () => mwLoad(mwView);
+$("mw-back").onclick = () => { const last = mwBack.pop(); mwShow(last.view, last); };
+$("mw-sort").onchange = e => { Object.assign(mwView, { sort: e.target.value, offset: 0 }); $("mw-results").innerHTML = ""; mwLoad(mwView); };
 
 openTab(location.hash.slice(1));
 // Home Assistant can still be starting: try again until the printers are there.

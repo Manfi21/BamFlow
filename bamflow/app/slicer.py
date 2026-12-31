@@ -24,6 +24,16 @@ class SliceError(Exception):
     pass
 
 
+def bed_area(settings: dict) -> list[float] | None:
+    """[left, front, right, back] of the print bed in mm."""
+    try:
+        points = [tuple(map(float, p.split("x"))) for p in settings["printable_area"]]
+        xs, ys = zip(*points)
+    except (KeyError, ValueError, TypeError, AttributeError):  # missing or unusual
+        return None
+    return [min(xs), min(ys), max(xs), max(ys)]
+
+
 def project_info(path: Path) -> dict:
     """Printer, presets, filaments and plates of a 3MF project (empty for STL)."""
     if path.suffix.lower() != ".3mf":
@@ -54,6 +64,7 @@ def project_info(path: Path) -> dict:
         "machine": settings.get("printer_settings_id", ""),
         "process": settings.get("print_settings_id", ""),
         "bed_type": settings.get("curr_bed_type", ""),
+        "bed": bed_area(settings),
         "filaments": filaments,
     }
 

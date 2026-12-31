@@ -614,6 +614,14 @@ async def filament_types(request):
     return web.json_response(list((profiles.filaments(request.query.get("machine")) or profiles.filaments()).values()))
 
 
+@routes.get("/api/bed")
+async def bed(request):
+    """Print bed of a machine preset for the 3D preview."""
+    app: App = request.app[APP]
+    machine = app.profiles.flatten("machine", *await app.load_preset("machine", request.query["machine"]))
+    return web.json_response({"bed": slicer.bed_area(machine)})
+
+
 @routes.get("/api/tweaks")
 async def tweak_settings(request):
     """Changeable process settings with their value for a model and preset, or only for a preset."""
@@ -797,7 +805,20 @@ async def makerworld_progress(request):
 @routes.get("/api/makerworld/search")
 async def makerworld_search(request):
     app: App = request.app[APP]
-    return web.json_response(await app.cloud.makerworld_search(request.query["q"], int(request.query.get("offset", 0))))
+    return web.json_response(await app.cloud.makerworld_search(request.query["q"], int(request.query.get("offset", 0)), request.query.get("sort", "")))
+
+
+@routes.get("/api/makerworld/users")
+async def makerworld_users(request):
+    app: App = request.app[APP]
+    return web.json_response(await app.cloud.makerworld_users(request.query["q"], int(request.query.get("offset", 0))))
+
+
+@routes.get("/api/makerworld/users/{uid}")
+async def makerworld_uploads(request):
+    app: App = request.app[APP]
+    q = request.query
+    return web.json_response(await app.cloud.makerworld_uploads(int(request.match_info["uid"]), int(q.get("offset", 0)), q.get("sort", "")))
 
 
 @routes.get("/api/makerworld/favorites")
@@ -813,9 +834,9 @@ async def filaments(request):
 
 
 @routes.get("/api/makerworld/design/{id}")
-async def makerworld_profiles(request):
+async def makerworld_model(request):
     app: App = request.app[APP]
-    return web.json_response(await app.cloud.makerworld_profiles(int(request.match_info["id"])))
+    return web.json_response(await app.cloud.makerworld_model(int(request.match_info["id"])))
 
 
 def _file_info(file_id: str, path: Path) -> dict:
@@ -981,7 +1002,11 @@ async def print_image(request):
 
 async def _gcode(path: Path, plate: int) -> web.Response:
     data, compressed = await asyncio.to_thread(slicer.gcode_data, path, plate)
-    return web.Response(body=data, content_type="application/octet-stream", headers={"X-Deflate": str(int(compressed))})
+    try:
+        bed = slicer.bed_area(await asyncio.to_thread(slicer.project_settings, path))
+    except (KeyError, ValueError):  # G-code without a project: only the bed is not shown
+        bed = None
+    return web.Response(body=data, content_type="application/octet-stream", headers={"X-Deflate": str(int(compressed)), "X-Bed": json.dumps(bed)})
 
 
 @routes.get("/api/pipeline/{serial}/{item}/gcode")

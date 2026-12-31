@@ -47,6 +47,7 @@ The page follows the browser language (German or English) and its light or dark 
    Only the token is stored (`/data/cloud.json`); it expires after about 90 days.
 2. Tab **Print**: drop an STL/3MF, choose a model with **Search MakerWorld**, or paste a model URL
    (`https://makerworld.com/.../models/<id>#profileId-<id>`). Searching works without login, downloading needs it.
+   The search finds models by text, one tag with `#benchy` and users with `@name`. A model shows its tags and all models of its author.
 3. Select plate, printer and number of copies. The machine preset follows the printer (0.4 mm nozzle).
 4. Check the AMS trays (suggested: same type, closest color). A warning is shown when filaments of different colors
    use the same tray.
@@ -161,10 +162,10 @@ On the x86-64 computer. `V` is the version shown on the app page of BamFlow in H
 echo "SLICER_KEY=$(openssl rand -hex 16)" > ~/bamflow-slicer.env && chmod 600 ~/bamflow-slicer.env
 cat ~/bamflow-slicer.env
 
-V=0.4.0-beta12
+V=0.4.0-beta14
 docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
   ghcr.io/manfi21/bamflow:$V /venv/bin/python -m app.remote
-docker logs bamflow-slicer  # "BamFlow slicer service 0.4.0-beta12 started"
+docker logs bamflow-slicer  # "BamFlow slicer service 0.4.0-beta14 started"
 ```
 
 In Home Assistant: BamFlow → Configuration, then restart the app:
@@ -182,7 +183,7 @@ App and service must have the same version, otherwise BamFlow refuses to slice a
 the app, on the x86-64 computer:
 
 ```bash
-V=0.4.0-beta12  # new version of the app
+V=0.4.0-beta14  # new version of the app
 docker pull ghcr.io/manfi21/bamflow:$V && docker rm -f bamflow-slicer
 docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
   ghcr.io/manfi21/bamflow:$V /venv/bin/python -m app.remote

@@ -68,10 +68,13 @@ const DE = {
   "Loading print profiles…": "Druckprofile werden geladen…", "Loading 3D preview…": "3D-Vorschau wird geladen…",
   "Drag to rotate, scroll or pinch to zoom.": "Ziehen zum Drehen, Scrollen oder zwei Finger zum Zoomen.",
   "3D preview not available: {error}": "3D-Vorschau nicht verfügbar: {error}",
-  "{n} models": "{n} Modelle", "downloading needs the Bambu login": "Download erst nach Anmeldung (Tab Konto)",
-  "{n} downloads": "{n} Downloads", "{title}: choose a print profile": "{title}: Druckprofil wählen",
+  "{n} models": "{n} Modelle", "downloading needs the Bambu login": "Download erst nach Anmeldung (Tab Einstellungen)",
+  "{n} downloads": "{n} Downloads", "Choose a print profile": "Druckprofil wählen",
+  "Models, #tag or @user": "Modelle, #Tag oder @Nutzer", "← Back": "← Zurück", "Sort by": "Sortieren nach", "Standard order": "Standard", "Most downloads": "Meiste Downloads",
+  "Most likes": "Meiste Likes", "Newest": "Neueste", "{n} followers": "{n} Follower", "{n} users": "{n} Nutzer", "Users: {name}": "Nutzer: {name}",
+  "Models by {name}": "Modelle von {name}", "All models by {name}": "Alle Modelle von {name}",
   "{n} filament(s)": "{n} Filament(e)", "{n} plate(s)": "{n} Platte(n)", "{n} object(s)": "{n} Objekt(e)", "plate {n}": "Platte {n}",
-  "Needs the Bambu login (tab Account).": "Nur mit Anmeldung (Tab Konto).", "{n} spool(s) in the Bambu account": "{n} Spule(n) im Bambu-Konto",
+  "Needs the Bambu login (tab Settings).": "Nur mit Anmeldung (Tab Einstellungen).", "{n} spool(s) in the Bambu account": "{n} Spule(n) im Bambu-Konto",
   "{net} of {total} g left": "noch {net} von {total} g", "No jobs yet.": "Noch keine Aufträge.", "Download": "Herunterladen",
   "Remove": "Entfernen", "Plate is empty: print next": "Platte ist leer: nächsten Druck starten",
   "Plate is empty: resume with next": "Platte ist leer: mit nächstem Druck fortsetzen", "Nothing is waiting.": "Nichts in der Warteschlange.",
@@ -90,7 +93,7 @@ const DE = {
   "Chamber fan": "Druckraum", "Part cooling fan": "Bauteil", "Auxiliary fan": "Hilfslüfter", "Heatbreak fan": "Hotend-Lüfter",
   "Print error": "Druckfehler", "Printer reports errors": "Drucker meldet Fehler",
   "Files": "Dateien", "On the printer (SD card)": "Auf dem Drucker (SD-Karte)", "In Home Assistant": "In Home Assistant",
-  "{n} file(s)": "{n} Datei(en)", "No files.": "Keine Dateien.", "Notifications": "Benachrichtigungen", "Phones": "Handys", "Send when": "Senden bei",
+  "{n} file(s)": "{n} Datei(en)", "No files.": "Keine Dateien.", "Print bed {size} mm": "Druckbett {size} mm", "Front": "Vorne", "Priming": "Primen", "Notifications": "Benachrichtigungen", "Phones": "Handys", "Send when": "Senden bei",
   "Print finished (with a button for the next print)": "Druck fertig (mit Knopf für den nächsten Druck)", "Error or canceled print": "Fehler oder abgebrochener Druck",
   "Print paused": "Druck pausiert", "Print started, slicing finished": "Druck gestartet, Slicen fertig", "Send a test message": "Testnachricht senden", "Sent.": "Gesendet.", "Settings": "Einstellungen", "Power plug and lights": "Steckdose und Lichter", "Power plug": "Steckdose", "Additional lights": "Zusätzliche Lichter",
   "Buttons for the printer card. Only what is chosen here is shown.": "Knöpfe für die Druckerkarte. Angezeigt wird nur, was du hier auswählst.",
@@ -171,6 +174,7 @@ const DE_SERVER = [
   [/^the nozzle is still (\d+) °C hot.*$/, "Die Düse ist noch $1 °C heiß. Ihr Lüfter sollte laufen, bis sie abgekühlt ist."],
   [/^file too large: at most (\d+) MB$/, "Die Datei ist zu groß: höchstens $1 MB"], [/^content of the 3MF too large$/, "Der Inhalt der 3MF-Datei ist entpackt zu groß"],
   [/^not enough free storage on the Home Assistant computer$/, "Zu wenig freier Speicher auf dem Home-Assistant-Rechner"],
+  [/^too many requests to the Bambu cloud.*$/, "Zu viele Anfragen an MakerWorld, bitte in einer Minute noch einmal versuchen"],
   [/^entity not usable here: (.*)$/, "Diese Entität geht hier nicht: $1"],
   [/^no sliced plate chosen$/, "keine geslicte Platte ausgewählt"],
   [/^printer storage not readable: (.*)$/s, "Der Speicher des Druckers ist nicht lesbar: $1"],
@@ -184,7 +188,7 @@ const DE_SERVER = [
   [/^mixing external spool and AMS is not supported$/, "externe Spule und AMS lassen sich nicht mischen"],
   [/^(.*): (\d+) g needed, (\d+) g left on the spool$/, "$1: $2 g nötig, nur noch $3 g auf der Spule"],
   [/^filament library not checked: (.*)$/s, "Filamentbibliothek nicht geprüft: $1"],
-  [/^MakerWorld download needs a Bambu account login$|^needs a Bambu account login$/, "Dafür ist die Anmeldung im Tab Konto nötig"],
+  [/^MakerWorld download needs a Bambu account login$|^needs a Bambu account login$/, "Dafür ist die Anmeldung im Tab Einstellungen nötig"],
   [/^Bambu cloud token rejected, please log in again$/, "Bambu-Anmeldung abgelaufen, bitte neu anmelden"],
   [/^login failed: (.*)$/s, "Anmeldung fehlgeschlagen: $1"], [/^(2FA )?code rejected: (.*)$/s, "Code abgelehnt: $2"],
   [/^not a MakerWorld model URL.*$/, "kein Link zu einem MakerWorld-Modell (erwartet: …/models/<Nummer>…)"],
@@ -209,6 +213,7 @@ function tr(message) {
 
 document.documentElement.lang = LANG;
 document.querySelectorAll("[data-t]").forEach(e => { e.textContent = t(e.textContent); });
+document.querySelectorAll("[data-t-placeholder]").forEach(e => { e.placeholder = t(e.dataset.tPlaceholder); });
 document.querySelectorAll("[data-t-label]").forEach(e => {
   e.setAttribute("aria-label", t(e.dataset.tLabel));
   if (e.type === "text") e.placeholder = t(e.dataset.tLabel);

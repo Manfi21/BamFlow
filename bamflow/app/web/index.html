@@ -230,12 +230,20 @@
 
 <dialog id="mw" data-t-label="Search MakerWorld">
   <form id="mw-form" class="inline">
-    <input id="mw-q" type="text" required data-t-label="Search MakerWorld">
+    <input id="mw-q" type="search" required data-t-label="Search MakerWorld" data-t-placeholder="Models, #tag or @user">
     <button data-t>Search</button>
     <button type="button" class="secondary" id="mw-fav" data-t>My favorites</button>
     <button type="button" class="secondary" id="mw-close" data-t>Close</button>
   </form>
-  <p id="mw-status" class="muted" role="status"></p>
+  <div class="mw-bar">
+    <button type="button" class="secondary hidden" id="mw-back" data-t>← Back</button>
+    <div id="mw-head"><b id="mw-title"></b><p id="mw-status" class="muted" role="status"></p></div>
+    <select id="mw-sort" class="hidden" data-t-label="Sort by">
+      <option value="" data-t>Standard order</option><option value="downloadCount" data-t>Most downloads</option>
+      <option value="likeCount" data-t>Most likes</option><option value="newUploads" data-t>Newest</option>
+    </select>
+  </div>
+  <div id="mw-about"></div>
   <div id="mw-results" class="cards"></div>
   <button id="mw-more" class="secondary hidden" data-t>More results</button>
 </dialog>

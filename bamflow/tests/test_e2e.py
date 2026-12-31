@@ -323,6 +323,9 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
             data = await r.read()
             gcode = zlib.decompress(data, -15) if r.headers["X-Deflate"] == "1" else data
             self.assertEqual(gcode, zipfile.ZipFile(job["output"]).read("Metadata/plate_2.gcode"))
+            self.assertEqual(json.loads(r.headers["X-Bed"]), [0, 0, 256, 256])
+        r = await self.client.get("/api/bed", params={"machine": "Bambu Lab A1 mini 0.4 nozzle"})
+        self.assertEqual(await r.json(), {"bed": [0, 0, 180, 180]})
 
         self.supervisor.status = "running"  # printer busy with another print
         self.assertEqual((await self.release())[0], 400)
@@ -504,7 +507,7 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(percent, [50, 100])
 
     async def test_makerworld_download_and_profiles(self):
-        design = {"designCreator": {"uid": 7}, "defaultInstanceId": 2, "title": "Cube", "instances": [
+        design = {"designCreator": {"uid": 7, "name": "a"}, "tags": ["Benchy", "boat", "benchy", "&#39;x"], "defaultInstanceId": 2, "title": "Cube", "instances": [
             {"id": 1, "profileId": 11, "instanceCreator": {"uid": 8, "name": "b"}, "printCount": 5},
             {"id": 2, "profileId": 12, "instanceCreator": {"uid": 7, "name": "a"}, "printCount": 9, "ratingCount": 2,
              "ratingScoreTotal": 9}]}
@@ -520,7 +523,9 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
             cloud = self.webapp[self.main.APP].cloud
             cloud.state = {"token": "t", "region": "global", "email": "e"}
             cloud._api = lambda region=None: str(server.make_url("")).rstrip("/")
-            profiles = await (await self.client.get("/api/makerworld/design/5")).json()
+            model = await (await self.client.get("/api/makerworld/design/5")).json()
+            profiles = model["profiles"]
+            self.assertEqual((model["uid"], model["creator"], model["tags"]), (7, "a", ["Benchy", "boat"]))
             self.assertEqual([(p["profile_id"], p["by_author"], p["prints"], p["rating"]) for p in profiles],
                              [(12, True, 9, 4.5), (11, False, 5, None)])
             percent = []
@@ -530,6 +535,31 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
             r = await self.client.post("/api/makerworld", json={"url": url, "progress_id": "1"})
             self.assertEqual(r.status, 400)
             self.assertEqual(list((self.root / "data/uploads").iterdir()), [])  # nothing left of the failed download
+
+    async def test_makerworld_search(self):
+        requests = []
+
+        async def request(method, url, params):
+            requests.append((url.split("/v1/")[1], params))
+            if url.endswith("/user"):
+                return {"total": 1, "hits": [{"uid": 7, "name": "A", "handle": "a", "fanCount": 3, "MWCount": {"designCount": 2}}]}
+            return {"total": 1, "hits": [{"id": 5, "title": "Clip", "coverUrl": "c"}]} if "published" in url else {"total": 0, "hits": None}
+        self.webapp[self.main.APP].cloud._request = request
+
+        async def get(path, **query):
+            r = await self.client.get(f"/api/makerworld/{path}", params=query)
+            return r.status, await r.json()
+        await get("search", q="#print in place", sort="newUploads", offset=24)
+        await get("search", q="benchy")
+        user = (await get("users", q="a"))[1]["hits"][0]
+        self.assertEqual((user["uid"], user["models"], user["followers"]), (7, 2, 3))
+        self.assertEqual((await get("users/7"))[1]["hits"][0]["cover"], "c")
+        self.assertEqual(requests, [
+            ("search-service/select/design2", {"keyword": "tag: print in place", "orderBy": "newUploads", "limit": 24, "offset": 24}),
+            ("search-service/select/design2", {"keyword": "benchy", "limit": 24, "offset": 0}),
+            ("search-service/search/user", {"keyword": "a", "limit": 24, "offset": 0}),
+            ("design-service/published/7/design", {"limit": 24, "offset": 0})])
+        self.assertEqual([(await get("search", q="a", sort="x"))[0], (await get("users/7x"))[0]], [400, 400])
 
     async def test_retention_keeps_models_of_waiting_jobs(self):
         app = self.webapp[self.main.APP]

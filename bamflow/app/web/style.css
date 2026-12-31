@@ -74,7 +74,7 @@ dialog { width: min(960px, 94vw); height: 88vh; border: 1px solid var(--line); b
 dialog::backdrop { background: rgb(0 0 0 / .5); }
 @media (max-width: 560px) {
   main { padding: 10px; } section { padding: 12px; } .actions { position: static; } .actions button { flex: 1 1 100%; } .viewer { height: 260px; }
-  .tabs button { padding: 12px 10px; } dialog .inline { flex-wrap: wrap; } dialog .inline input { flex: 1 1 100%; }
+  .tabs button { padding: 12px 10px; } dialog .inline { flex-wrap: wrap; } dialog .inline input { flex: 1 1 100%; } #mw-head { order: 1; flex-basis: 100% !important; } #mw-sort { margin-left: auto; }
 }
 .log { margin-top: 12px; max-height: 65vh; overflow: auto; font: 12.5px/1.5 ui-monospace, monospace; }
 .log div { padding: 3px 0; border-bottom: 1px solid var(--line); white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -88,6 +88,9 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .alert { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; padding: 12px 16px;
   margin-bottom: 16px; border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 10px; background: var(--card); }
 .alert.hidden { display: none; } .alert.failed { border-left-color: var(--err); } .alert p { margin: 4px 0 0; } .alert .links { align-items: center; }
+.mw-bar { position: sticky; top: -1em; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 4px; padding: 8px 0 12px; background: var(--card); } #mw-head { flex: 1; min-width: 0; overflow-wrap: anywhere; } #mw-head p { margin: 0; } .mw-bar select { width: auto; }
+#mw-about:not(:empty) { margin-bottom: 14px; } .mw-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; } .mw-tags button { border: 0; color: var(--fg); font-weight: 400; } .mw-tags button:hover { color: var(--accent); }
+.cards .mw-user { text-align: center; } .cards .mw-user img { width: 96px; aspect-ratio: 1; border-radius: 50%; }
 .badges { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0; } .state.author { background: var(--fill); color: var(--on-fill); }
 .buttons { display: grid; gap: 6px; flex: none; }
 
