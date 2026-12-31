@@ -9,6 +9,8 @@ from pathlib import Path
 
 import aiohttp
 
+from . import files
+
 # shortcut: preset list version as used by ha-bambulab; update if the cloud starts filtering by slicer version
 # Can be overridden via BAMBU_SLICER_VERSION env var
 SLICER_VERSION = os.environ.get("BAMBU_SLICER_VERSION", "1.10.0.89")
@@ -251,11 +253,14 @@ class BambuCloud:
 
 
 async def _save_body(r: aiohttp.ClientResponse, dest: Path, on_progress: Callable[[int], None]) -> None:
+    files.check_size(r.content_length or 0)
+    files.check_space(dest.parent, r.content_length or 0)
     done = 0
     with dest.open("wb") as f:
         async for chunk in r.content.iter_chunked(1 << 18):
             f.write(chunk)
             done += len(chunk)
+            files.check_size(done)
             if r.content_length:
                 on_progress(min(100, done * 100 // r.content_length))
 

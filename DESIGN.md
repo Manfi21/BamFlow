@@ -12,7 +12,7 @@
 
 | Step | Implementation |
 |---|---|
-| Printer data | `/homeassistant/.storage/core.config_entries`, `core.device_registry`, `core.entity_registry` (ha-bambulab entries) |
+| Printer data | ha-bambulab entries of `/homeassistant/.storage/core.config_entries` (the API hides host and access code); device and entity registry over WebSocket |
 | AMS trays | tray/external spool entities of the printer's child devices, states via Supervisor API |
 | Presets | system presets flattened to full configs; user presets as `from: User` with `inherits` = system parent (the CLI checks compatibility through it) |
 | 3MF presets | the CLI resolves project presets in `resources/profiles/BBL/<type>_full/`, generated at image build |
@@ -38,6 +38,9 @@
 | `bamflow/app/remote.py` | slicing on another computer: client and service (`python -m app.remote`) |
 | `bamflow/app/cloud.py` | Bambu login, synced presets, MakerWorld download |
 | `bamflow/app/ha.py` | ha-bambulab printers/AMS, cache upload, FTPS fallback, print start |
+| `bamflow/app/ha_api.py` | WebSocket API of Home Assistant: registries, states |
+| `bamflow/app/switches.py` | power plug and additional lights |
+| `bamflow/app/files.py` | size limits, hard links |
 | `bamflow/app/pipeline.py` | persistent print queue per printer, release, status tracking |
 | `bamflow/app/notify.py` | phone notifications: events of ha-bambulab over WebSocket, release from the phone |
 | `bamflow/app/applog.py` | app log file, slicer logs |

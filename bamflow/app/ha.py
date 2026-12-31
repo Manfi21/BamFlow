@@ -18,6 +18,7 @@ from pathlib import Path
 
 import aiohttp
 
+from . import files
 from .ha_api import DOMAIN, PrinterError, find_printer_devices, get_devices, get_entities, get_states, websocket, _supervisor_url
 
 STORAGE = Path(os.environ.get("HA_STORAGE", "/homeassistant/.storage"))
@@ -512,7 +513,7 @@ async def upload(p: dict, local: Path, name: str, on_progress: Callable[[int], N
     cache_file = cache_dir / name
     if CACHE_ROOT.is_dir():
         cache_dir.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(local, cache_file)
+        await asyncio.to_thread(shutil.copyfile, local, cache_file)
         body = {"serial": p["serial"], "cache_path": f"{p['serial']}/prints/{name}", "expected_size": local.stat().st_size}
         watch = asyncio.create_task(_watch_upload(name, on_progress))
         try:
@@ -624,6 +625,7 @@ class _ImplicitFTPS(ftplib.FTP_TLS):
         with self.transfercmd(f"RETR {path}") as conn:
             while data := conn.recv(65536):
                 file.write(data)
+                files.check_size(file.tell())
         self.voidresp()
 
     def list(self, folder: str) -> list[str]:
@@ -721,6 +723,8 @@ def fetch_file(serial: str, source: str, path: str, size: int, target: Path) -> 
         name = _file(path, size, 0, None)["name"]
         cached = next((f["path"] for f in cached_files(serial) if (f["name"], f["size"]) == (name, size)), None)
         if cached is None:
+            files.check_size(size)
+            files.check_space(target.parent, size)
             try:
                 with _ftps(printer(serial)) as ftp, target.open("wb") as f:
                     ftp.retrieve(path, f)
@@ -731,6 +735,8 @@ def fetch_file(serial: str, source: str, path: str, size: int, target: Path) -> 
     local = (root / path).resolve()
     if not local.is_relative_to(root) or not local.is_file():
         raise PrinterError("file not found")
+    files.check_size(local.stat().st_size)
+    files.check_space(target.parent, local.stat().st_size)
     shutil.copyfile(local, target)
 
 

@@ -112,8 +112,10 @@ async def _receive(stream: aiohttp.StreamReader, file, size: int) -> None:
         size -= len(data)
 
 
-def _number(version: str) -> list[int]:
-    return [int(n) for n in re.findall(r"\d+", version)]
+def _number(version: str) -> tuple:
+    """Sortable; a beta comes before its release."""
+    release, _, beta = version.partition("-")
+    return [int(n) for n in re.findall(r"\d+", release)], not beta, [int(n) for n in re.findall(r"\d+", beta)]
 
 
 # --- service ---------------------------------------------------------------------------------------------------

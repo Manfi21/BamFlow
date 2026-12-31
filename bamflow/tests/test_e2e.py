@@ -24,7 +24,7 @@ from unittest import mock
 from aiohttp import ClientSession, FormData, WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 
-from app import card, ha, ha_api, remote, slicer
+from app import card, files, ha, ha_api, remote, slicer
 from app.notify import Notifier
 from tests.test_app import PROFILES, cube_stl
 
@@ -263,6 +263,7 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         importlib.reload(main)  # DATA from env
         ha.CACHE_ROOT = root / "media/ha-bambulab"  # restore after reload
         self.main = main
+        main.STATUS_TTL_S = 0  # tests change states and read them at once
         self.webapp = main.create_app()
         self.pipeline = self.webapp[main.APP].pipeline
         self.client = TestClient(TestServer(self.webapp))
@@ -671,6 +672,72 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(([p["action"] for p in settings["available"]], settings["start"]), (["mobile_app_test", "mobile_app_old"], True))
         self.assertEqual((await self.client.post("/api/notify/test")).status, 400)  # mobile_app_old is gone
         self.assertEqual([n["title"] for n in self.supervisor.notifications], ["BamFlow"])
+
+    async def test_file_limits(self):
+        def upload(data, name="a.3mf"):
+            form = FormData()
+            form.add_field("file", data, filename=name)
+            return self.client.post("/api/upload", data=form)
+
+        def project(size: int) -> bytes:
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as z:
+                z.writestr("Metadata/project_settings.config", " " * size + "{}")
+            return buffer.getvalue()
+        uploads = self.root / "data/uploads"
+        self.assertEqual((await upload(b"x" * (6 << 20), "big.stl")).status, 200)  # over the limit for JSON
+        before = set(uploads.iterdir())
+        self.assertEqual((await upload(project(10))).status, 200)
+        self.assertEqual(len(set(uploads.iterdir()) - before), 1)
+        before = set(uploads.iterdir())
+        with mock.patch.object(files, "MAX_CONFIG", 1000):
+            r = await upload(project(2000))
+            self.assertEqual((r.status, (await r.json())["error"]), (400, "content of the 3MF too large"))
+        with mock.patch.object(files, "MAX_FILE", 1 << 20):
+            r = await upload(b"x" * (2 << 20), "a.stl")
+            self.assertEqual((r.status, (await r.json())["error"]), (400, "file too large: at most 1 MB"))
+            with mock.patch.object(files, "check_size", side_effect=[None, files.TooLarge("while reading")]):  # size not announced
+                self.assertEqual((await upload(b"x" * (2 << 20), "a.stl")).status, 400)
+        with mock.patch.object(files, "RESERVE", 1 << 60):
+            self.assertIn("free storage", (await (await upload(b"x", "a.stl")).json())["error"])
+        self.assertEqual((await upload(b"no zip")).status, 400)
+        self.assertEqual(set(uploads.iterdir()), before)  # nothing left of refused files
+        self.assertEqual((await self.client.post("/api/settings", data=b" " * (5 << 20))).status, 413)
+
+    def test_version_order(self):
+        versions = ["0.3.21", "0.4.0-beta9", "0.4.0-beta12", "0.4.0", "0.4.1-beta1", "0.10.0"]
+        self.assertEqual(sorted(reversed(versions), key=remote._number), versions)
+
+    async def test_pages_share_status(self):
+        calls = []
+
+        async def live_status(serial):
+            calls.append(serial)
+            await asyncio.sleep(0.05)
+            return {"n": len(calls)}
+        read = lambda: self.client.get(f"/api/printers/{SERIAL}/status")
+        with mock.patch.object(ha, "live_status", live_status), mock.patch.object(self.main, "STATUS_TTL_S", 60):
+            await asyncio.gather(*(read() for _ in range(5)))
+            await read()
+            self.assertEqual(len(calls), 1)
+            await self.client.post(f"/api/printers/{SERIAL}/control", json={"action": "light_on"})
+            self.assertEqual((await (await read()).json())["n"], 2)  # fresh after an action
+
+    async def test_queued_print_keeps_its_file(self):
+        """The files are links: writing the next last_job must not change a waiting print."""
+        a, b, last = (self.root / n for n in ("a", "b", "last"))
+        a.write_bytes(b"first")
+        b.write_bytes(b"second")
+        files.link(a, last)
+        item = {"name": "a", "plate": 1}
+        await self.pipeline.add(SERIAL, last, [item, dict(item, plate=2)], {})
+        files.link(b, last)
+        queued = [self.pipeline.file(i) for i in self.pipeline.state(SERIAL)["items"]]
+        self.assertEqual([f.read_bytes() for f in queued], [b"first"] * 2)
+        self.assertTrue(queued[0].samefile(queued[1]))
+        with mock.patch("os.link", side_effect=OSError):
+            files.link(b, a)
+        self.assertEqual((a.read_bytes(), a.samefile(b), queued[0].read_bytes()), (b"second", False, b"first"))
 
     async def test_locked_printer_refuses_start(self):
         source = self.root / "x.gcode.3mf"

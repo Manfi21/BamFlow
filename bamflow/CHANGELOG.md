@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.0-beta12
+
+- Limits: files over 512 MB, 3MF files with too large content and files that would fill the storage are refused with a clear message
+- Several plates in the pipeline no longer need several copies of the file; large files no longer block the page
+- Several open pages share their requests to Home Assistant
+- Fix: with different versions of app and slicer service, a beta counted as newer than its release
+- Removed: unused `/api/health`
+
 ## 0.4.0-beta11
 
 - Theme, language, dashboard card, slicer service and storage are on the configuration page in Home Assistant again

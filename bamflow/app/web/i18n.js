@@ -169,6 +169,8 @@ const DE_SERVER = [
   [/^Home Assistant is not reachable: .*$/s, "Home Assistant ist nicht erreichbar. BamFlow versucht es weiter."],
   [/^the printer is working: switching it off ends the print for good$/, "Der Drucker arbeitet gerade. Ausschalten beendet den Druck endgültig."],
   [/^the nozzle is still (\d+) °C hot.*$/, "Die Düse ist noch $1 °C heiß. Ihr Lüfter sollte laufen, bis sie abgekühlt ist."],
+  [/^file too large: at most (\d+) MB$/, "Die Datei ist zu groß: höchstens $1 MB"], [/^content of the 3MF too large$/, "Der Inhalt der 3MF-Datei ist entpackt zu groß"],
+  [/^not enough free storage on the Home Assistant computer$/, "Zu wenig freier Speicher auf dem Home-Assistant-Rechner"],
   [/^entity not usable here: (.*)$/, "Diese Entität geht hier nicht: $1"],
   [/^no sliced plate chosen$/, "keine geslicte Platte ausgewählt"],
   [/^printer storage not readable: (.*)$/s, "Der Speicher des Druckers ist nicht lesbar: $1"],

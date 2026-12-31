@@ -1,5 +1,5 @@
 name: BamFlow
-version: "0.4.0-beta11"
+version: "0.4.0-beta12"
 slug: bamflow
 image: ghcr.io/manfi21/bamflow  # built by .github/workflows/image.yml; without this line Home Assistant builds the app itself
 description: Headless slicing and print queue for Bambu Lab printers (unofficial, works with ha-bambulab)
@@ -23,7 +23,7 @@ map:
   # ha-bambulab file cache: /media/ha-bambulab/<serial>/prints
   - type: media
     read_only: false
-# Data in backups: only settings and login. Pipeline queue is ephemeral and not restored.
+# Backups contain settings, presets and login. The pipeline survives restarts and updates, but is too large for backups.
 backup_exclude:
   - uploads/*
   - jobs/*

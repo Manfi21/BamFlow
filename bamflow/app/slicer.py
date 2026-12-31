@@ -12,6 +12,8 @@ import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
+from . import files
+
 log = logging.getLogger(__name__)
 BAMBU_STUDIO = os.environ.get("BAMBU_STUDIO", "/opt/bambustudio/AppRun")
 SLICE_TIMEOUT_S = 1800
@@ -27,6 +29,7 @@ def project_info(path: Path) -> dict:
     if path.suffix.lower() != ".3mf":
         return {"kind": "stl", "plates": 1, "plate_names": [""], "plate_images": [False], "filaments": []}
     with zipfile.ZipFile(path) as z:
+        files.check_unpacked(z)  # every file from outside is read here first
         names = set(z.namelist())
         settings = {}
         if "Metadata/project_settings.config" in names:
@@ -184,7 +187,8 @@ def slice_reports(path: Path) -> list[dict]:
 
 def slice_report(path: Path, plate: int) -> dict:
     """Print time, weight and used filaments of the sliced plate from slice_info.config."""
-    xml = zipfile.ZipFile(path).read("Metadata/slice_info.config").decode()
+    with zipfile.ZipFile(path) as z:
+        xml = z.read("Metadata/slice_info.config").decode()
     block = next((b for b in xml.split("<plate>")[1:] if f'key="index" value="{plate}"' in b), "")
 
     filaments = [

@@ -13,7 +13,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import applog, card, ha, mesh, slicer, tweaks
+from . import applog, card, files, ha, mesh, slicer, tweaks
 from .cloud import BambuCloud, CloudError, spool_warnings
 from .mqtt import Entities
 from .notify import Notifier
@@ -30,6 +30,7 @@ LOG_FILE = DATA / "bamflow.log"
 INGRESS_IP = "172.30.32.2"
 MAX_COPIES = 50
 SETUP_RETRY_S = 15
+STATUS_TTL_S = 2.0
 NO_SLICER = "no slicer on this computer: enter a slicer service in the configuration of the app"
 CLOUD = "cloud:"  # preset reference prefix for synced presets; system presets are referenced by name
 OWN = "own:"  # process presets made in BamFlow: a base preset with changes
@@ -56,6 +57,7 @@ class App:
         self.queue: asyncio.Queue = asyncio.Queue()
         self.downloads: dict[str, int] = {}  # MakerWorld downloads in percent
         self.tasks: set[asyncio.Task] = set()
+        self.reads: dict[tuple, tuple[float, asyncio.Task]] = {}  # (kind, serial) -> (valid until, read)
         self.cloud_cache: tuple[float, dict] = (0.0, {})
         self.pipeline = Pipeline(DATA / "pipeline", self.on_pipeline)
         self.notifier = Notifier(options, self.pipeline)
@@ -65,6 +67,14 @@ class App:
             _write_json(DATA / "notify.json", self.notifier.saved())
         self.switches = Switches(_read_json(DATA / "switches.json"))
         self.entities = Entities(VERSION, self.on_select, self.print_last, self.pipeline.release)
+
+    async def shared(self, key: tuple, read: Callable) -> dict | list:
+        """One read of Home Assistant for all open pages. For the display only: decisions about a print read fresh values."""
+        until, task = self.reads.get(key, (0.0, None))
+        if task is None or (task.done() and time.monotonic() >= until):
+            task = asyncio.create_task(read())
+            self.reads[key] = (time.monotonic() + STATUS_TTL_S, task)
+        return await asyncio.shield(task)  # a closed page does not cancel it for the others
 
     # --- presets -----------------------------------------------------------------------------------------------
 
@@ -153,7 +163,7 @@ class App:
     async def process_settings(self, src: Path, info: dict, process: str | None, machine_sys: str) -> dict:
         """Process settings a job gets without changes."""
         process = self.job_process(info, process, machine_sys)
-        project = slicer.project_settings(src) if info.get("process") else {}
+        project = await asyncio.to_thread(slicer.project_settings, src) if info.get("process") else {}
         if not process:
             return tweaks.DEFAULTS | project
         settings = tweaks.DEFAULTS | self.profiles.flatten("process", *await self.load_preset("process", process))
@@ -253,7 +263,7 @@ class App:
         out = DATA / "jobs" / job["id"]
         out.mkdir(parents=True, exist_ok=True)
         (out / "slicer.log").write_text(f"{job['file']}\n")  # title in the log tab
-        info = slicer.project_info(src)
+        info = await asyncio.to_thread(slicer.project_info, src)
         notes = []
         machine_sys = await self.system_name("machine", job["machine"])
         settings = [await self.write_preset("machine", job["machine"], out / "machine.json")]
@@ -305,11 +315,11 @@ class App:
             expected, copies_src = copies, src
             if not stl:
                 copies_src = out / "copies.3mf"
-                expected = slicer.multiply_3mf(src, copies_src, job["plate"], copies)
+                expected = await asyncio.to_thread(slicer.multiply_3mf, src, copies_src, job["plate"], copies)
             # Copies may need several plates (0 = all).
             try:
                 output = await self.run_slicer(job, copies_src, out, 0, settings, filaments, bed_type, True, copies if stl else 1)
-                plates = slicer.slice_reports(output)
+                plates = await asyncio.to_thread(slicer.slice_reports, output)
             except slicer.SliceError as err:
                 log.warning("%s: copies not arranged: %s", job["file"], err)
             # The slicer drops objects it cannot arrange without an error.
@@ -318,9 +328,9 @@ class App:
                 await self.update(job, "slicing", 5, "copies cannot be arranged, one print per copy")
         if not plates:
             output = await self.run_slicer(job, src, out, job["plate"], settings, filaments, bed_type, stl)
-            plates = [slicer.slice_report(output, job["plate"])] * copies
+            plates = [await asyncio.to_thread(slicer.slice_report, output, job["plate"])] * copies
         images = await asyncio.to_thread(self.missing_images, job, output)
-        slicer.complete_output(output, self.profiles.machine_model(machine_sys).get("model_id", ""), images)
+        await asyncio.to_thread(slicer.complete_output, output, self.profiles.machine_model(machine_sys).get("model_id", ""), images)
         job["output"] = str(output)
         job["slicer_warnings"] = job["warnings"] = slicer.log_messages((out / "slicer.log").read_text(errors="replace"))
         for warning in job["warnings"]:
@@ -333,7 +343,7 @@ class App:
         report = dict(job["report"], file=job["file"])
         await self.entities.publish_report(report)
         # Own copy: job directories are pruned, "Print last job" must keep working.
-        shutil.copyfile(output, DATA / "last_job.gcode.3mf")
+        files.link(output, DATA / "last_job.gcode.3mf")
         _write_json(DATA / "last_job.json", dict(job, output=str(DATA / "last_job.gcode.3mf")))
         await self.update(job, "sliced", 95, "sliced")
 
@@ -377,7 +387,8 @@ class App:
                           "ams_mapping": ams_mapping, "options": job["options"], "filaments": p["filaments"]})
         was_empty = self.pipeline.state(serial)["state"] == "empty"
         output = Path(job["output"])
-        await self.pipeline.add(serial, output, items, {i["plate"]: slicer.plate_image(output, i["plate"]) for i in items})
+        images = {i["plate"]: await asyncio.to_thread(slicer.plate_image, output, i["plate"]) for i in items}
+        await self.pipeline.add(serial, output, items, images)
         message = f"{len(items)} plate(s) added to the pipeline of {name}"
         if job["print"] == "now":
             try:
@@ -437,7 +448,7 @@ class App:
             earlier, own = Path(job["output"]), DATA / "jobs" / job["id"]
             own.mkdir()
             job["output"] = str(own / "result.gcode.3mf")
-            shutil.copyfile(earlier, job["output"])
+            files.link(earlier, own / "result.gcode.3mf")
             if (earlier.parent / "slicer.log").exists():
                 shutil.copyfile(earlier.parent / "slicer.log", own / "slicer.log")
             else:
@@ -610,7 +621,7 @@ async def tweak_settings(request):
     machine_sys = await app.system_name("machine", request.query["machine"])
     if request.query.get("file_id"):
         src = _upload_path(request.query["file_id"])
-        values = await app.process_settings(src, slicer.project_info(src), request.query.get("process") or None, machine_sys)
+        values = await app.process_settings(src, await asyncio.to_thread(slicer.project_info, src), request.query.get("process") or None, machine_sys)
     else:
         values = tweaks.DEFAULTS | app.profiles.flatten("process", *await app.load_preset("process", request.query["process"]))
     return web.json_response({
@@ -683,6 +694,7 @@ async def save_switches(request):
     body = await request.json()
     saved = request.app[APP].switches.change(body.get("plugs") or {}, body.get("lights") or [])
     _write_json(DATA / "switches.json", saved)
+    request.app[APP].reads.clear()
     return web.json_response(saved)
 
 
@@ -741,11 +753,20 @@ async def upload(request):
     name = _safe(Path(field.filename).stem) + Path(field.filename).suffix.lower()
     if Path(name).suffix not in (".stl", ".3mf"):
         raise ValueError("only .stl and .3mf files")
+    expected = request.content_length or 0
+    files.check_size(expected)
     file_id, directory = _new_upload_dir(request.app[APP])
-    with (directory / name).open("wb") as f:
-        while chunk := await field.read_chunk(1 << 20):
-            f.write(chunk)
-    return web.json_response(_file_info(file_id, directory / name))
+    try:
+        files.check_space(directory, expected)
+        with (directory / name).open("wb") as f:
+            while chunk := await field.read_chunk(1 << 20):
+                f.write(chunk)
+                files.check_size(f.tell())
+        info = await asyncio.to_thread(_file_info, file_id, directory / name)
+    except BaseException:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise
+    return web.json_response(info)
 
 
 @routes.post("/api/makerworld")
@@ -759,12 +780,13 @@ async def makerworld(request):
     try:
         path = await app.cloud.makerworld_download(
             body["url"], directory, lambda percent: app.downloads.update({progress_id: percent}))
+        info = await asyncio.to_thread(_file_info, file_id, path)
     except BaseException:
         shutil.rmtree(directory, ignore_errors=True)
         raise
     finally:
         app.downloads.pop(progress_id, None)
-    return web.json_response(_file_info(file_id, path))
+    return web.json_response(info)
 
 
 @routes.get("/api/makerworld/progress/{id}")
@@ -799,6 +821,8 @@ async def makerworld_profiles(request):
 def _file_info(file_id: str, path: Path) -> dict:
     try:
         info = slicer.project_info(path)
+    except files.TooLarge:
+        raise
     except Exception as err:
         raise ValueError(f"cannot read {path.name}: {err}")
     return dict(info, file_id=file_id, file=path.name)
@@ -822,7 +846,7 @@ def _image(data: bytes | None) -> web.Response:
 @routes.get("/api/files/{id}/image")
 async def file_image(request):
     path = _upload_path(request.match_info["id"])
-    return _image(slicer.plate_image(path, int(request.query.get("plate", 1))))
+    return _image(await asyncio.to_thread(slicer.plate_image, path, int(request.query.get("plate", 1))))
 
 
 @routes.get("/api/files/{id}/stl")
@@ -846,7 +870,7 @@ async def mapping(request):
     """AMS trays of the printer and the suggested tray per filament."""
     app: App = request.app[APP]
     q = request.query
-    info = slicer.project_info(_upload_path(q["file_id"]))
+    info = await asyncio.to_thread(slicer.project_info, _upload_path(q["file_id"]))
     filaments = info["filaments"]
     if info["kind"] == "stl" and q.get("filament"):
         data, user = await app.load_preset("filament", q["filament"])
@@ -974,7 +998,7 @@ async def job_image(request):
     job = request.app[APP].jobs.get(request.match_info["id"])
     if not job or not job.get("output"):
         raise web.HTTPNotFound()
-    return _image(slicer.plate_image(Path(job["output"]), job["report"]["plates"][0]["plate"]))
+    return _image(await asyncio.to_thread(slicer.plate_image, Path(job["output"]), job["report"]["plates"][0]["plate"]))
 
 
 @routes.get("/api/jobs/{id}/gcode")
@@ -988,14 +1012,19 @@ async def job_gcode(request):
 
 @routes.get("/api/printers/{serial}/status")
 async def printer_status(request):
+    app: App = request.app[APP]
     serial = request.match_info["serial"]
-    status, switches = await asyncio.gather(ha.live_status(serial), request.app[APP].switches.status(serial))
-    return web.json_response(status | switches)
+
+    async def read() -> dict:
+        status, switches = await asyncio.gather(ha.live_status(serial), app.switches.status(serial))
+        return status | switches
+    return web.json_response(await app.shared(("status", serial), read))
 
 
 @routes.get("/api/printers/{serial}/trays")
 async def printer_trays(request):
-    return web.json_response(await ha.trays(request.match_info["serial"]))
+    serial = request.match_info["serial"]
+    return web.json_response(await request.app[APP].shared(("trays", serial), lambda: ha.trays(serial)))
 
 
 @routes.get("/api/printers/{serial}/image")
@@ -1032,6 +1061,8 @@ async def open_printer_file(request):
 def _stored_info(path: Path) -> dict:
     try:
         return slicer.stored_info(path)
+    except files.TooLarge:
+        raise
     except Exception as err:
         raise ValueError(f"cannot read {path.name}: {err}")
 
@@ -1046,6 +1077,13 @@ async def printer_file_image(request):
 
 @routes.post("/api/printers/{serial}/control")
 async def printer_control(request):
+    try:
+        return await _control(request)
+    finally:
+        request.app[APP].reads.clear()  # the page shows the effect at once
+
+
+async def _control(request) -> web.Response:
     app: App = request.app[APP]
     serial = request.match_info["serial"]
     body = await request.json() if request.can_read_body else {}
@@ -1126,30 +1164,6 @@ async def download(request):
     return web.FileResponse(job["output"], headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
 
-@routes.get("/api/health")
-async def health(request):
-    app: App = request.app[APP]
-    slicer_ok = False
-    if app.remote:
-        try:
-            await app.remote.check()
-            slicer_ok = True
-        except Exception:
-            pass
-    elif Path(slicer.BAMBU_STUDIO).exists():
-        slicer_ok = True
-    cloud_ok = app.cloud.logged_in
-    printers = await ha.printers()
-    mqtt_ok = bool(os.environ.get("SUPERVISOR_TOKEN"))
-    return web.json_response({
-        "status": "ok" if (slicer_ok and (not printers or cloud_ok or True)) else "degraded",
-        "slicer": "ok" if slicer_ok else "unavailable",
-        "cloud": "ok" if cloud_ok else "not_logged_in",
-        "printers": len(printers),
-        "mqtt": "configured" if mqtt_ok else "not_configured",
-    })
-
-
 async def start_background(webapp: web.Application) -> None:
     app: App = webapp[APP]
     tasks = [asyncio.create_task(app.worker()), asyncio.create_task(app.pipeline.run()),
@@ -1163,7 +1177,7 @@ async def start_background(webapp: web.Application) -> None:
 
 
 def create_app() -> web.Application:
-    webapp = web.Application(middlewares=[guard], client_max_size=512 * 1024 * 1024)
+    webapp = web.Application(middlewares=[guard], client_max_size=4 * files.MB)  # JSON; uploads are read in pieces
     DATA.mkdir(parents=True, exist_ok=True)
     applog.setup(LOG_FILE)
     log.info("BamFlow %s started", VERSION)

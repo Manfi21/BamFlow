@@ -161,10 +161,10 @@ On the x86-64 computer. `V` is the version shown on the app page of BamFlow in H
 echo "SLICER_KEY=$(openssl rand -hex 16)" > ~/bamflow-slicer.env && chmod 600 ~/bamflow-slicer.env
 cat ~/bamflow-slicer.env
 
-V=0.4.0-beta11
+V=0.4.0-beta12
 docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
   ghcr.io/manfi21/bamflow:$V /venv/bin/python -m app.remote
-docker logs bamflow-slicer  # "BamFlow slicer service 0.4.0-beta11 started"
+docker logs bamflow-slicer  # "BamFlow slicer service 0.4.0-beta12 started"
 ```
 
 In Home Assistant: BamFlow → Configuration, then restart the app:
@@ -182,7 +182,7 @@ App and service must have the same version, otherwise BamFlow refuses to slice a
 the app, on the x86-64 computer:
 
 ```bash
-V=0.4.0-beta11  # new version of the app
+V=0.4.0-beta12  # new version of the app
 docker pull ghcr.io/manfi21/bamflow:$V && docker rm -f bamflow-slicer
 docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
   ghcr.io/manfi21/bamflow:$V /venv/bin/python -m app.remote
@@ -255,6 +255,7 @@ Device **BamFlow** (MQTT Discovery):
 
 - MakerWorld and Bambu cloud APIs are unofficial; they may change or be blocked by Cloudflare.
 - H2D/H2D Pro dual nozzle: no nozzle assignment per filament; only the main external spool is offered.
-- Printer TLS certificate is not verified for the FTPS fallback (LAN only).
+- The printer signs its TLS certificate itself: the FTPS connection trusts the first certificate and refuses another one later.
+- Model files up to 512 MB, 3MF content up to 2 GB unpacked; at least 300 MB of storage stay free.
 - The 3D preview shows the base color of each part, not painted colors; models with more than 300 MB geometry have none.
 - Pictures drawn by the app (STL, 3MF without picture) show the base color of each part.

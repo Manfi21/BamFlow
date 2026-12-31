@@ -206,6 +206,7 @@ function uploadFile(file) {
   const body = new FormData();
   body.append("file", file);
   loadModel("Uploading…", report => new Promise((resolve, reject) => {  // fetch() has no upload progress
+    if (file.size > 512 * 1024 * 1024) return reject(new Error("file too large: at most 512 MB"));  // MAX_FILE in files.py
     const r = new XMLHttpRequest();
     r.open("POST", "api/upload");
     r.responseType = "json";

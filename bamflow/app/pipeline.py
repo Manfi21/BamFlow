@@ -3,13 +3,12 @@
 import asyncio
 import json
 import logging
-import shutil
 import time
 import uuid
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
-from . import ha
+from . import files, ha
 
 FREE = ha.FREE
 ACTIVE = ("prepare", "slicing", "running", "pause")
@@ -69,7 +68,7 @@ class Pipeline:
             item = dict(item, id=uuid.uuid4().hex, state="queued", image=bool(image))
             if image:
                 self.image(item["id"]).write_bytes(image)
-            shutil.copyfile(source, self.file(item))
+            files.link(source, self.file(item))
             q["items"].append(item)
         await self._save(serial)
 
