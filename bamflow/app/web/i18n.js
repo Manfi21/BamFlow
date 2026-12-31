@@ -42,7 +42,7 @@ const DE = {
   "Vase mode prints one wall without infill, top layers and supports.":
     "Der Vasenmodus druckt eine Wand ohne Füllung, obere Schichten und Stützen.",
   "More settings": "Weitere Einstellungen", "Machine preset": "Druckerprofil", "Process preset": "Prozessprofil",
-  "Bed type": "Druckplatte", "Print options": "Druckoptionen", "Bed leveling": "Druckbett nivellieren",
+  "Bed type": "Druckplatte", "Print options": "Druckoptionen", "More print options": "Weitere Druckoptionen", "Bed leveling": "Druckbett nivellieren",
   "Flow calibration": "Flusskalibrierung", "Vibration calibration": "Vibrationskalibrierung",
   "First layer inspection": "Erste Schicht prüfen", "Timelapse": "Zeitraffer", "Save as defaults": "Als Standard speichern",
   "Saved.": "Gespeichert.", "Add to pipeline": "In die Pipeline", "Print now (plate is empty)": "Jetzt drucken (Platte ist leer)",
@@ -93,7 +93,8 @@ const DE = {
   "Chamber fan": "Druckraum", "Part cooling fan": "Bauteil", "Auxiliary fan": "Hilfslüfter", "Heatbreak fan": "Hotend-Lüfter",
   "Print error": "Druckfehler", "Printer reports errors": "Drucker meldet Fehler",
   "Files": "Dateien", "On the printer (SD card)": "Auf dem Drucker (SD-Karte)", "In Home Assistant": "In Home Assistant",
-  "{n} file(s)": "{n} Datei(en)", "No files.": "Keine Dateien.", "Print bed {size} mm": "Druckbett {size} mm", "Front": "Vorne", "Priming": "Primen", "Notifications": "Benachrichtigungen", "Phones": "Handys", "Send when": "Senden bei",
+  "{n} file(s)": "{n} Datei(en)", "No files.": "Keine Dateien.", "switches off after the print": "schaltet nach dem Druck aus", "Switch off after the print": "Nach dem Druck ausschalten",
+  "Switch off after the print, as soon as the nozzle is below 100 °C": "Nach dem Druck ausschalten, sobald die Düse unter 100 °C ist", "Print bed {size} mm": "Druckbett {size} mm", "Front": "Vorne", "Priming": "Primen", "Notifications": "Benachrichtigungen", "Phones": "Handys", "Send when": "Senden bei",
   "Print finished (with a button for the next print)": "Druck fertig (mit Knopf für den nächsten Druck)", "Error or canceled print": "Fehler oder abgebrochener Druck",
   "Print paused": "Druck pausiert", "Print started, slicing finished": "Druck gestartet, Slicen fertig", "Send a test message": "Testnachricht senden", "Sent.": "Gesendet.", "Settings": "Einstellungen", "Power plug and lights": "Steckdose und Lichter", "Power plug": "Steckdose", "Additional lights": "Zusätzliche Lichter",
   "Buttons for the printer card. Only what is chosen here is shown.": "Knöpfe für die Druckerkarte. Angezeigt wird nur, was du hier auswählst.",

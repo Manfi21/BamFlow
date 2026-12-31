@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.0-beta18
+
+- Printer card: lights that are on are yellow
+
+## 0.4.0-beta17
+
+- Printer card: the buttons for power and for switching off after the print are red
+
+## 0.4.0-beta16
+
+- Bed leveling and timelapse are directly above the print buttons, no longer hidden in "More settings"
+
+## 0.4.0-beta15
+
+- Printer card: button to switch the printer off after the print, as soon as the nozzle is below 100 °C (needs a power plug)
+- Fix: the camera picture on the printer card is shown completely, it was cut at the sides
+
 ## 0.4.0-beta14
 
 - 3D previews show the whole print bed of the printer with its size, and the model where it is placed on it

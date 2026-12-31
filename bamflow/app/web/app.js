@@ -1,6 +1,6 @@
 const $ = id => document.getElementById(id);
 const FROM_3MF = "";
-const OPTIONS = ["bed_leveling", "flow_cali", "vibration_cali", "layer_inspect", "timelapse"];
+const OPTIONS = ["bed_leveling", "flow_cali", "vibration_cali", "layer_inspect", "timelapse"], MAIN_OPTIONS = ["bed_leveling", "timelapse"];
 const TABS = { print: "print", pipeline: "pipeline-page", filament: "filament", presets: "presets", files: "files", account: "account", log: "log" };
 let meta = {}, model = null, trays = [], mapping = [], plate = 1, previewId = 0;
 
@@ -544,6 +544,7 @@ const svg = body => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${
 const ICONS = {
   light: svg(`<path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.6 10.8c.7.6 1.1 1.3 1.1 2.2h5c0-.9.4-1.6 1.1-2.2A6 6 0 0 0 12 3z"/>`),
   lamp: svg(`<path d="M12 2v5M5 15a7 7 0 0 1 14 0zM9.5 18a2.5 2.5 0 0 0 5 0"/>`),
+  timer: svg(`<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2M9.5 2.5h5"/>`),
   power: svg(`<path d="M12 3v9M7 6.5a8 8 0 1 0 10 0"/>`),
   camera: svg(`<rect x="3" y="7" width="12" height="10" rx="2"/><path d="m15 11 6-3v8l-6-3"/>`),
   move: svg(`<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>`),
@@ -574,15 +575,16 @@ function clock(time) {
 }
 function cardHead(q, s) {
   const state = s.print_status || "unknown", off = s.print_status === "offline";
-  const toggle = (name, on, label) => `<button class="round" data-toggle="${name}" aria-pressed="${!!on}" aria-label="${t(label)}" title="${t(label)}">${ICONS[name]}</button>`;
+  const toggle = (name, on, label) => `<button class="round ${name === "light" ? "yellow" : ""}" data-toggle="${name}" aria-pressed="${!!on}" aria-label="${t(label)}" title="${t(label)}">${ICONS[name]}</button>`;
   // Entities from the settings tab; without a state the entity is missing or offline.
-  const extra = (e, icon, data) => { const label = esc(e.on == null ? t("{name} is not available", { name: e.name }) : e.name);
-    return `<button class="round" ${data} aria-pressed="${!!e.on}" ${e.on == null ? "disabled" : ""} aria-label="${label}" title="${label}">${ICONS[icon]}</button>`; };
-  return `<h2>${esc(q.name)}</h2><span class="state" data-kind="${STATE_KIND[state] || "ok"}">${t(off && s.power?.on === false ? "switched off" : state)}</span><span class="pc-tools">` +
-    (s.lights || []).map((l, i) => extra(l, "lamp", `data-lamp="${i}"`)).join("") + (off ? "" : toggle("light", s.light_on, "Light") + toggle("camera", s.camera_on, "Camera") +
+  const extra = (e, icon, data, color = "") => { const label = esc(e.on == null ? t("{name} is not available", { name: e.name }) : e.name);
+    return `<button class="round ${color}" ${data} aria-pressed="${!!e.on}" ${e.on == null ? "disabled" : ""} aria-label="${label}" title="${label}">${ICONS[icon]}</button>`; };
+  return `<h2>${esc(q.name)}</h2><span class="state" data-kind="${STATE_KIND[state] || "ok"}">${t(off && s.power?.on === false ? "switched off" : state)}</span>${s.auto_off ? `<span class="state">${t("switches off after the print")}</span>` : ""}<span class="pc-tools">` +
+    (s.lights || []).map((l, i) => extra(l, "lamp", `data-lamp="${i}"`, "yellow")).join("") + (off ? "" : toggle("light", s.light_on, "Light") + toggle("camera", s.camera_on, "Camera") +
     `<button class="round" data-move aria-label="${t("Move axes")}" title="${t("Move axes")}">${ICONS.move}</button>`) +
     `<button class="round" data-info aria-label="${t("Printer details")}" title="${t("Printer details")}">${ICONS.info}</button>` +
-    (s.power ? extra(s.power, "power", "data-power") : "") + `</span>`;
+    (s.power?.on ? `<button class="round red" data-auto-off aria-pressed="${!!s.auto_off}" aria-label="${t("Switch off after the print")}" title="${t("Switch off after the print, as soon as the nozzle is below 100 °C")}">${ICONS.timer}</button>` : "") +
+    (s.power ? extra(s.power, "power", "data-power", "red") : "") + `</span>`;
 }
 // Home Assistant keeps the last values of an offline printer: they are not shown.
 function cardOff(s) {
@@ -716,6 +718,7 @@ $("printers").onclick = e => {
   if (!d) return;
   const serial = button.closest(".pcard").dataset.serial;
   if (d.toggle) printerAction(serial, `${d.toggle}_${button.getAttribute("aria-pressed") === "true" ? "off" : "on"}`);
+  else if ("autoOff" in d) printerAction(serial, "auto_off", !liveStatus[serial].auto_off);
   else if ("power" in d) {
     const on = liveStatus[serial].power.on, name = liveNames[serial];
     if (!on || confirm(t("Really switch off {name}?", { name }))) printerAction(serial, on ? "power_off" : "power_on");
@@ -1028,6 +1031,8 @@ async function openFile(serial, source, file) {
 function showFile(serial, info, trays, map, slice) {
   const other = info.printer_model && info.printer_model !== printerModel(serial);
   const used = [...new Map(info.sliced.flatMap(p => p.filaments).map(f => [f.id, f])).values()].sort((a, b) => a.id - b.id);
+  const options = keys => keys.map(k => `<label><input type="checkbox" name="${k}" ${$(`opt-${k}`).checked ? "checked" : ""}>
+      ${esc($(`opt-${k}`).parentElement.textContent.trim())}</label>`).join("");
   $("sheet-body").innerHTML = `<form id="file-form">
     ${info.sliced.map((p, i) => `<label class="file-plate"><img alt="" src="api/files/${info.file_id}/image?plate=${p.plate}" onerror="this.remove()">
       <span>${info.sliced.length > 1 ? `<input type="checkbox" name="plate" value="${p.plate}" ${i ? "" : "checked"}> <b>${t("Plate")} ${p.plate}</b>` : ""}
@@ -1036,8 +1041,8 @@ function showFile(serial, info, trays, map, slice) {
     ${used.map(f => `<div role="radiogroup" aria-label="${t("Filament {n}", { n: f.id })}">${swatch(f.color)} <b>${t("Filament {n}", { n: f.id })}</b> ${esc(f.type)}
       <div class="trays">${trays.map((tray, k) => `<label class="chip" title="${esc(tray.name)}"><input type="radio" name="tray-${f.id}" value="${k}"
         ${map[f.id - 1] === tray.slot ? "checked" : ""} ${tray.empty ? "disabled" : ""}>${trayInfo(tray)}</label>`).join("")}</div><p class="warn" id="tray-warn-${f.id}"></p></div>`).join("")}
-    <details><summary>${t("Print options")}</summary><div class="checks">${OPTIONS.map(k => `<label><input type="checkbox" name="${k}" ${$(`opt-${k}`).checked ? "checked" : ""}>
-      ${esc($(`opt-${k}`).parentElement.textContent.trim())}</label>`).join("")}</div></details>
+    <div class="checks">${options(MAIN_OPTIONS)}</div>
+    <details><summary>${t("More print options")}</summary><div class="checks">${options(OPTIONS.filter(k => !MAIN_OPTIONS.includes(k)))}</div></details>
     <button data-mode="queue">${t("Add to pipeline")}</button>
     <button data-mode="now" class="secondary">${t("Print now (plate is empty)")}</button>
     ${info.model_plates.length ? `<button type="button" class="secondary" data-slice>${t("Slice again with other settings")}</button>`

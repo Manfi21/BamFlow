@@ -675,6 +675,52 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.supervisor.services, [("switch", "turn_off", {"entity_id": "switch.plug"})] * 2 + [
             ("switch", "turn_on", {"entity_id": "switch.plug"}), ("light", "turn_on", {"entity_id": "light.room"})])
 
+    async def test_switch_off_after_the_print(self):
+        app, sv = self.webapp[self.main.APP], self.supervisor
+        switches, busy = app.switches, False
+
+        async def arm(on=True):
+            return (await self.client.post(f"/api/printers/{SERIAL}/control", json={"action": "auto_off", "value": on})).status
+
+        async def check(status, nozzle, target="0"):
+            """Whether the plug was switched off."""
+            sv.status = status
+            sv.sensors |= {"nozzle_temp": nozzle, "target_nozzle_temp": target}
+            sv.services.clear()
+            if SERIAL in switches.auto:
+                await switches.check_auto_off(SERIAL, lambda: busy)
+            return sv.services == [("switch", "turn_off", {"entity_id": "switch.plug"})]
+        self.assertEqual(await arm(), 400)  # no plug
+        await self.client.post("/api/switches", json={"plugs": {SERIAL: "switch.plug"}})
+        sv.sensors["switch.plug"] = "on"
+
+        self.assertFalse(await check("finish", "25"))
+        self.assertEqual(await arm(), 200)
+        self.assertFalse(await check("finish", "25"))  # cold and no print yet: waits for the next one
+        self.assertTrue((await (await self.client.get(f"/api/printers/{SERIAL}/status")).json())["auto_off"])
+        for status, nozzle in (("running", "25"), ("pause", "90"), ("offline", "25"), ("unknown", "25"), ("finish", "100"), ("finish", "unknown")):
+            self.assertFalse(await check(status, nozzle), (status, nozzle))
+        self.assertFalse(await check("finish", "50", "220"))  # heating up again
+        busy = True
+        self.assertFalse(await check("finish", "50"))  # next print is being sent
+        busy = False
+        self.assertEqual(self.main.App().switches.auto, {SERIAL: True})  # survives a restart
+        self.assertTrue(await check("finish", "99"))
+        self.assertFalse(await check("finish", "50"))  # only once
+        self.assertEqual(self.main.App().switches.auto, {})
+
+        sv.status, sv.sensors["nozzle_temp"] = "finish", "180"
+        await arm()  # the print has just finished
+        self.assertTrue(await check("finish", "80"))
+        sv.status = "running"
+        await arm()
+        await arm(False)
+        self.assertFalse(await check("failed", "30"))
+        sv.status = "running"
+        await arm()
+        await self.client.post("/api/switches", json={"plugs": {}})
+        self.assertEqual(switches.auto, {})
+
     async def test_notification_settings(self):
         (self.root / "data/notify.json").unlink()
         (self.root / "data/options.json").write_text(json.dumps({"notify_phones": "mobile_app_gone", "notify_pause": False}))

@@ -70,6 +70,10 @@ The page follows the browser language (German or English) and its light or dark 
 Restart the app after a change. Power plug, additional lights, notifications and the Bambu login are in the tab **Settings** of
 BamFlow and count at once; entities and phones are completed while typing.
 
+With a power plug the printer card also has a button **Switch off after the print**. It counts once: when the print is over (finished,
+failed or canceled) and the nozzle is below 100 °C, the plug is switched off, also if other prints wait in the pipeline. A print started
+before that is finished first.
+
 Home Assistant backups contain the configuration and settings, the chosen presets and the Bambu login. Models, slice jobs, the pipeline and the
 log are left out; after a restore they are empty.
 
@@ -162,10 +166,10 @@ On the x86-64 computer. `V` is the version shown on the app page of BamFlow in H
 echo "SLICER_KEY=$(openssl rand -hex 16)" > ~/bamflow-slicer.env && chmod 600 ~/bamflow-slicer.env
 cat ~/bamflow-slicer.env
 
-V=0.4.0-beta14
+V=0.4.0-beta18
 docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
   ghcr.io/manfi21/bamflow:$V /venv/bin/python -m app.remote
-docker logs bamflow-slicer  # "BamFlow slicer service 0.4.0-beta14 started"
+docker logs bamflow-slicer  # "BamFlow slicer service 0.4.0-beta18 started"
 ```
 
 In Home Assistant: BamFlow → Configuration, then restart the app:
@@ -183,7 +187,7 @@ App and service must have the same version, otherwise BamFlow refuses to slice a
 the app, on the x86-64 computer:
 
 ```bash
-V=0.4.0-beta14  # new version of the app
+V=0.4.0-beta18  # new version of the app
 docker pull ghcr.io/manfi21/bamflow:$V && docker rm -f bamflow-slicer
 docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
   ghcr.io/manfi21/bamflow:$V /venv/bin/python -m app.remote

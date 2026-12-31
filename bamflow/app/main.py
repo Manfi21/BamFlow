@@ -65,7 +65,7 @@ class App:
             self.notifier.change(saved)
         else:  # taken over once from the configuration page, where it was up to 0.3
             _write_json(DATA / "notify.json", self.notifier.saved())
-        self.switches = Switches(_read_json(DATA / "switches.json"))
+        self.switches = Switches(_read_json(DATA / "switches.json"), _read_json(DATA / "auto_off.json"), lambda auto: _write_json(DATA / "auto_off.json", auto))
         self.entities = Entities(VERSION, self.on_select, self.print_last, self.pipeline.release)
 
     async def shared(self, key: tuple, read: Callable) -> dict | list:
@@ -1117,6 +1117,9 @@ async def _control(request) -> web.Response:
         current = app.pipeline.state(serial)["current"]
         await app.switches.power(serial, body["action"] == "power_on", bool(current) and current["state"] == "uploading", body.get("confirmed") is True)
         return web.json_response({"status": "ok"})
+    if body.get("action") == "auto_off":
+        await app.switches.set_auto_off(ha.printer(serial)["serial"], value is True)
+        return web.json_response({"status": "ok"})
     if body.get("action") == "extra_light":
         await app.switches.light(value["entity"], value["on"] is True)
         return web.json_response({"status": "ok"})
@@ -1197,6 +1200,7 @@ async def start_background(webapp: web.Application) -> None:
         tasks.append(asyncio.create_task(card.run()))
     if os.environ.get("SUPERVISOR_TOKEN"):
         tasks.append(asyncio.create_task(app.notifier.run()))
+        tasks.append(asyncio.create_task(app.switches.run_auto_off(lambda serial: app.pipeline.state(serial)["current"] is not None)))
         tasks.append(asyncio.create_task(app.ha_entities()))
     webapp[TASKS] = tasks
 

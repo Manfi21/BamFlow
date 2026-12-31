@@ -104,12 +104,14 @@ dialog::backdrop { background: rgb(0 0 0 / .5); }
 .round:disabled { opacity: .4; } .pc-tools { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-left: auto; }
 .round { display: grid; place-items: center; width: 40px; height: 40px; padding: 0; border-radius: 50%; background: var(--soft); color: var(--muted); }
 .round[aria-pressed=true] { background: var(--fill); color: var(--on-fill); }
+.round.yellow[aria-pressed=true] { background: #fbc02d; color: #222; }
+.round.red { color: var(--err); } .round.red[aria-pressed=true] { background: #c62828; color: #fff; }
 .pc-alert { margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--soft); color: var(--err); } .pc-alert + .pc-alert { margin-top: 8px; }
 .pc-off { display: none; } .pcard.off .pc-off { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 14px; padding: 18px; border-radius: 12px; background: var(--soft); }
 .pc-off .icon { width: 32px; height: 32px; color: var(--muted); } .pc-off > div { display: grid; flex: 1; min-width: 160px; } .pc-off b { font-size: 16px; }
 .pcard.off .pc-view, .pcard.off .pc-side { display: none; } .pcard.off .pc-ams { opacity: .5; }
-.pc-view { position: relative; display: grid; place-items: center; min-height: 240px; border-radius: 12px; background: var(--soft); overflow: hidden; }
-.pc-view img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; } .pc-view.live img { object-fit: cover; }
+.pc-view { position: relative; display: grid; place-items: center; aspect-ratio: 16 / 9; border-radius: 12px; background: var(--soft); overflow: hidden; }
+.pc-view img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .pc-view em { display: none; position: absolute; top: 10px; left: 10px; padding: 2px 8px; border-radius: 6px; background: rgb(0 0 0 / .6); color: #fff; font: 600 11px system-ui; letter-spacing: .06em; }
 .pc-view.live em { display: block; } .pc-view em::before { content: "● "; color: #ff5252; }
 .pc-side { display: grid; gap: 14px; align-content: space-between; }
@@ -171,4 +173,4 @@ button.danger { background: transparent; color: var(--err); border-color: var(--
 .tray-set { display: grid; grid-template-columns: 2fr 3fr; gap: 8px; } #tray-color { width: 100%; height: 42px; padding: 4px; }
 .jog { display: grid; gap: 8px; margin: 14px 0; grid: ". yp . zp" 52px "xm home xp ." 52px ". ym . zm" 52px / 1fr 1fr 1fr 1fr; } .jog button { padding: 0; }
 .objects { display: grid; gap: 10px; } .objects label { color: inherit; } .wide { width: 100%; } #sheet dl + .wide { margin-top: 16px; }
-@media (max-width: 700px) { .pcard { grid-template-columns: minmax(0, 1fr); } .pc-view { min-height: 0; aspect-ratio: 16 / 9; } }
+@media (max-width: 700px) { .pcard { grid-template-columns: minmax(0, 1fr); } }
