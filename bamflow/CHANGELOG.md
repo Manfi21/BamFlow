@@ -1,118 +1,47 @@
 # Changelog
 
-## 0.4.0-beta20
+## 0.4.0
 
-- Fix: the camera picture of "Print finished" is also in time with an own end code that turns the bed heating off late
-- Files tab: download print files and timelapse videos from the SD card of the printer and from Home Assistant
-- New API: `GET /api/printers/{serial}/files/download`
+### Printer card
 
-## 0.4.0-beta19
+- Live camera or cover image, progress, temperatures, fans, AMS with humidity and filaments as spools, printer details
+- Controls: pause, resume, stop, chamber light, camera, speed, target temperatures, fans, axes and extruder, loading, unloading and
+  setting filament (with manufacturer), RFID, skipping objects
+- Power plug of the printer (optional): on and off with a question first, and switching off after the print as soon as the nozzle is
+  below 100 °C
+- Buttons for additional lights (optional); shows clearly that the printer is off or not reachable
 
-- Notification "Print finished": the camera picture is taken before the bed goes down, so that the print is visible
-- Printer card: during a print the fans are below the picture, without a gap
+### Files, models and presets
 
-## 0.4.0-beta18
+- Files tab: print files on the SD card of the printer and in Home Assistant can be printed again, sliced again and downloaded,
+  timelapse videos downloaded
+- MakerWorld search: `#tag` finds models by tag, `@name` finds users; tags and all models of the author of a model, sorting, and "Back" to
+  the earlier results
+- Presets tab: default printer and presets, own process presets from a base preset and changed settings
+- 3D previews show the print bed with its size and the place of the model, the G-code preview also the prime line
+- Bed leveling and timelapse are directly above the print buttons
 
-- Printer card: lights that are on are yellow
+### Settings and notifications
 
-## 0.4.0-beta17
+- Tab "Settings" (before: "Account"): power plug, lights, notifications and Bambu login, with completion of names and without a restart.
+  Notification settings of the configuration page are taken over once
+- Notifications: test message; the camera picture of a finished print is taken before the bed goes down
 
-- Printer card: the buttons for power and for switching off after the print are red
+### Reliability
 
-## 0.4.0-beta16
-
-- Bed leveling and timelapse are directly above the print buttons, no longer hidden in "More settings"
-
-## 0.4.0-beta15
-
-- Printer card: button to switch the printer off after the print, as soon as the nozzle is below 100 °C (needs a power plug)
-- Fix: the camera picture on the printer card is shown completely, it was cut at the sides
-
-## 0.4.0-beta14
-
-- 3D previews show the whole print bed of the printer with its size, and the model where it is placed on it
-- G-code preview: shows the prime line of the start code
-
-## 0.4.0-beta13
-
-- MakerWorld search: `#tag` finds models by tag, `@name` finds users with all their models
-- MakerWorld search: an opened model shows its tags and a button for all models of its author; sorting by downloads, likes or date
-- MakerWorld search: "Back" returns to the earlier results
-
-## 0.4.0-beta12
-
+- While Home Assistant restarts, the printers no longer disappear, and page, entities and notifications recover by themselves
+- A failed print start no longer blocks the pipeline; it can be repeated or removed
+- "Add to pipeline" of an earlier slice job uses the printer of that job
+- An error of one printer no longer stops the monitoring of the others; damaged settings files no longer prevent the start
+- Large Home Assistant installations: device lists over 4 MB are read
 - Limits: files over 512 MB, 3MF files with too large content and files that would fill the storage are refused with a clear message
-- Several plates in the pipeline no longer need several copies of the file; large files no longer block the page
-- Several open pages share their requests to Home Assistant
-- Fix: with different versions of app and slicer service, a beta counted as newer than its release
-- Removed: unused `/api/health`
+- Several plates in the pipeline need no copies of the file; open pages share their requests to Home Assistant
+- FTPS accepts the self-signed certificate of the printer (trusted on first use, stored per printer)
 
-## 0.4.0-beta11
+### API
 
-- Theme, language, dashboard card, slicer service and storage are on the configuration page in Home Assistant again
-- Tab "Settings": plug, lights and phones are text fields with completion, for names and entities
-- Fix: the list of entities failed in installations where an integration has an invalid state (HTTP 500)
-
-## 0.4.0-beta10
-
-- All settings are now in one place, the tab "Settings" (before: "Account"), and count without a restart. The configuration page in
-  Home Assistant is no longer used: its values are taken over at the first start, then it is emptied
-- Power plug and additional lights: chosen with a search by name, instead of the options of 0.4.0-beta9
-- Notifications: choose the phones from a list, send a test message
-- Slicer service: the connection is checked when it is saved
-
-## 0.4.0-beta9
-
-- Printer card: on/off button for the power plug of the printer (option `power_switch`), asks before switching off and warns
-  during a print or with a hot nozzle
-- Printer card: shows clearly that the printer is off or not reachable, without the old values
-- Printer card: buttons for additional lights (option `extra_lights`)
-
-## 0.4.0-beta8
-
-- Fix: an error of one printer no longer stops the monitoring of the others
-- Fix: "Add to pipeline" of an earlier slice job uses the printer of that job, not the selected one
-- Fix: a damaged cloud.json no longer prevents the start; settings and login are written safely
-
-## 0.4.0-beta7
-
-- Fix: while Home Assistant restarts the printers no longer disappear, and the page and the entities recover by themselves
-- Fix: device lists of large Home Assistant installations (over 4 MB) are read
-- The page opens immediately, also while Home Assistant is still starting
-
-## 0.4.0-beta6
-
-- Presets tab: set the default printer, machine, process and filament preset without a model; own presets can be saved without changes
-
-## 0.4.0-beta5
-
-- Presets tab: own process presets from a base preset and changed settings, to choose for every model
-- New API: `GET`, `POST` and `DELETE /api/own-presets`
-
-## 0.4.0-beta4
-
-- Fix: a failed print start no longer blocks the pipeline; it can be repeated or removed, with the same checks as every start
-
-## 0.4.0-beta3
-
-- Files tab: G-code that the printer unpacked from a listed 3MF is hidden
-
-## 0.4.0-beta2
-
-- Files tab: files on the SD card of the printer and in the media cache of Home Assistant, in sections that can be folded
-- Print stored files again, or slice them again with other settings if they still have their model
-- Set filament of a tray with manufacturer (Bambu Lab, SUNLU, eSUN, Polymaker, Overture, generic)
-- Printer card: filaments drawn as spools, target temperature always shown
-- Fix: FTPS accepts the self-signed certificate of the printer (trusted on first use, stored per printer)
-- New API: `GET /api/printers/{serial}/files`, `POST /api/printers/{serial}/files/open`, `POST /api/files/{id}/print`,
-  `GET /api/filament-types`
-
-## 0.4.0-beta1
-
-- Printer card: live camera or cover image, print progress, AMS with humidity, printer details; controls for
-  pause/resume/stop, chamber light, camera, print speed, target temperatures and fans, axes and extruder, loading,
-  unloading and setting filament, RFID, skipping objects
-- New API: `GET /api/printers/{serial}/image`, `POST /api/printers/{serial}/control`
+- New: `/api/own-presets`, `/api/printers/{serial}/image`, `/control`, `/files`, `/files/open` and `/files/download`,
+  `POST /api/files/{id}/print`, `GET /api/filament-types`; removed: `/api/health`
 
 ## 0.3.21
 
