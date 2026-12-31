@@ -21,7 +21,7 @@ import zlib
 from pathlib import Path
 from unittest import mock
 
-from aiohttp import ClientSession, FormData, WSMsgType, web
+from aiohttp import ClientPayloadError, ClientSession, FormData, WSMsgType, web
 from aiohttp.test_utils import TestClient, TestServer
 
 from app import card, files, ha, ha_api, remote, slicer
@@ -212,7 +212,7 @@ class FakeSupervisor:
                 return ws
             command = message.json()
         if command.get("event_type") == "bambu_lab_event":
-            self.subscriptions = [command, *[await ws.receive_json() for _ in range(3)]]
+            self.subscriptions = [command, *[await ws.receive_json() for _ in range(4)]]
             self.notifier = ws
             async for _ in ws:
                 pass
@@ -1027,6 +1027,21 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
             printer.folders["/timelapse/x.3mf"] = b"model" * 50000
             await asyncio.to_thread(ha.fetch_file, SERIAL, "printer", "/timelapse/x.3mf", 250000, self.root / "x.3mf")
             self.assertEqual((self.root / "x.3mf").read_bytes(), b"model" * 50000)
+
+            async def download(path, size, source="printer"):
+                return await self.client.get(f"{url}/download", params={"source": source, "path": path, "size": size})
+            video = bytes(range(256)) * 4000
+            printer.folders["/timelapse/video ä.avi"] = video
+            r = await download("/timelapse/video ä.avi", len(video))
+            self.assertEqual((r.status, r.content_length, await r.read() == video), (200, len(video), True))
+            self.assertEqual(r.content_disposition.filename, "video ä.avi")
+            self.assertEqual(await (await download("/3-Cube.gcode.3mf", 3)).read(), b"abc")  # from the media cache
+            self.assertEqual(await (await download("prints/3-Cube.gcode.3mf", 3, "cache")).read(), b"abc")
+            for source, path in (("printer", "/timelapse/missing.avi"), ("printer", "/ipcam/x.avi"), ("printer", "/cache/../x.avi"),
+                                 ("printer", "/notes.txt"), ("cache", "../../../storage/core.config_entries"), ("cache", "prints/3-Cube.gcode.png")):
+                self.assertEqual((await download(path, 5, source)).status, 400, path)
+            with self.assertRaises(ClientPayloadError):  # shorter than listed: must not look complete
+                await (await download("/timelapse/video ä.avi", len(video) + 1)).read()
             progress = []
             await asyncio.to_thread(ha.ftps_upload, entry, folder / "3-Cube.gcode.3mf", "x.3mf", progress.append)
             self.assertEqual((printer.stored, progress), ({"/x.3mf": b"abc"}, [100]))
@@ -1355,19 +1370,22 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
                 "variables": {"trigger": {"entity_id": "sensor.print_status"}}}})
             await wait(lambda: len(sent) == 1)
             self.assertEqual((sent[0]["title"], sent[0]["message"]), ("Workshop P1S", "Druck pausiert: a"))
-            async def bed_off():
+            async def cools(heater):
                 await self.supervisor.notifier.send_json({"id": 4, "type": "event", "event": {
-                    "variables": {"trigger": {"entity_id": "sensor.target_bed_temp"}}}})
-            self.assertEqual(self.supervisor.subscriptions[3]["trigger"]["entity_id"], ["sensor.target_bed_temp"])
+                    "variables": {"trigger": {"entity_id": f"sensor.target_{heater}_temp"}}}})
+            self.assertEqual([(s["trigger"]["entity_id"], s["trigger"]["below"]) for s in self.supervisor.subscriptions[3:]],
+                             [(["sensor.target_nozzle_temp"], 180), (["sensor.target_bed_temp"], 1)])
             self.supervisor.sensors.update(current_layer="5", total_layers="10")
             with mock.patch("app.notify.PHOTO_DELAY_S", 0):
-                await bed_off()  # by hand during the print: no picture
+                await cools("bed")  # by hand during the print: no picture
                 await asyncio.sleep(0.3)
                 self.assertEqual(notifier.photos, {})
                 self.supervisor.sensors["current_layer"] = "10"
-                await bed_off()
+                await cools("nozzle")
                 await wait(lambda: notifier.photos)
-            self.supervisor.camera = b"bed is down"
+                self.supervisor.camera = b"bed is down"
+                await cools("bed")  # own end code: too late, the first picture counts
+                await asyncio.sleep(0.3)
             self.supervisor.status = "finish"
             await event("bambu_lab_event", type="event_print_finished")
             await self.pipeline.poll()

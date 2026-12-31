@@ -12,7 +12,7 @@ import shutil
 import socket
 import ssl
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -193,8 +193,8 @@ async def status_entity(serial: str) -> str | None:
     return await _entity(serial, "print_status", "sensor")
 
 
-async def bed_target_entity(serial: str) -> str | None:
-    return await _entity(serial, "target_bed_temp", "sensor")
+async def sensor_entity(serial: str, key: str) -> str | None:
+    return await _entity(serial, key, "sensor")
 
 
 async def after_last_layer(serial: str) -> bool:
@@ -633,14 +633,18 @@ class _ImplicitFTPS(ftplib.FTP_TLS):
                 pass
         return self.voidresp()
 
-    def retrieve(self, path: str, file) -> None:
+    def read(self, path: str) -> Iterator[bytes]:
         """As retrbinary, but without waiting for the TLS close of the printer."""
         self.voidcmd("TYPE I")
         with self.transfercmd(f"RETR {path}") as conn:
             while data := conn.recv(65536):
-                file.write(data)
-                files.check_size(file.tell())
+                yield data
         self.voidresp()
+
+    def retrieve(self, path: str, file) -> None:
+        for data in self.read(path):
+            file.write(data)
+            files.check_size(file.tell())
 
     def list(self, folder: str) -> list[str]:
         """As retrlines, but without waiting for the TLS close of the printer."""
@@ -683,6 +687,7 @@ def ftps_upload(p: dict, local: Path, name: str, on_progress: Callable[[int], No
 # --- stored files ------------------------------------------------------------------------------------------------
 
 FILE_TYPES = (".3mf", ".gcode", ".avi", ".mp4")
+PRINTER_FOLDERS = ("/", "/cache", "/timelapse")
 
 
 def cached_files(serial: str) -> list[dict]:
@@ -715,7 +720,7 @@ def printer_files(serial: str) -> list[dict]:
     found, now = [], datetime.now(UTC)
     try:
         with _ftps(printer(serial)) as ftp:
-            for folder in ("/", "/cache", "/timelapse"):
+            for folder in PRINTER_FOLDERS:
                 with contextlib.suppress(ftplib.error_perm):  # no such folder
                     for name, size, modified in filter(None, (_list_line(line, now) for line in ftp.list(folder))):
                         found.append(_file(f"{folder.rstrip('/')}/{name}", size, modified, None))
@@ -732,26 +737,45 @@ def fetch_file(serial: str, source: str, path: str, size: int, target: Path) -> 
     """Copy a stored 3MF to target; a file of the printer comes from the media cache if it is there too."""
     if Path(path).suffix.lower() != ".3mf":
         raise PrinterError("only 3MF files can be printed")
-    root = (CACHE_ROOT / printer(serial)["serial"]).resolve()
-    if source == "printer":
-        name = _file(path, size, 0, None)["name"]
-        cached = next((f["path"] for f in cached_files(serial) if (f["name"], f["size"]) == (name, size)), None)
-        if cached is None:
-            files.check_size(size)
-            files.check_space(target.parent, size)
-            try:
-                with _ftps(printer(serial)) as ftp, target.open("wb") as f:
-                    ftp.retrieve(path, f)
-            except (ftplib.Error, OSError, EOFError) as err:
-                raise PrinterError(f"printer storage not readable: {err or type(err).__name__}") from err
-            return
-        path = cached
-    local = (root / path).resolve()
-    if not local.is_relative_to(root) or not local.is_file():
-        raise PrinterError("file not found")
+    local = local_copy(serial, source, path, size)
+    if local is None:
+        files.check_size(size)
+        files.check_space(target.parent, size)
+        try:
+            with _ftps(printer(serial)) as ftp, target.open("wb") as f:
+                ftp.retrieve(path, f)
+        except (ftplib.Error, OSError, EOFError) as err:
+            raise PrinterError(f"printer storage not readable: {err or type(err).__name__}") from err
+        return
     files.check_size(local.stat().st_size)
     files.check_space(target.parent, local.stat().st_size)
     shutil.copyfile(local, target)
+
+
+def local_copy(serial: str, source: str, path: str, size: int) -> Path | None:
+    """A stored file in the media cache; None if it is only on the printer."""
+    root = (CACHE_ROOT / printer(serial)["serial"]).resolve()
+    if source == "printer":
+        name = _file(path, size, 0, None)["name"]
+        path = next((f["path"] for f in cached_files(serial) if (f["name"], f["size"]) == (name, size)), None)
+        if path is None:
+            return None
+    local = (root / path).resolve()
+    if not local.is_relative_to(root) or not local.is_file() or local.suffix.lower() not in FILE_TYPES:
+        raise PrinterError("file not found")
+    return local
+
+
+def read_file(serial: str, path: str) -> Iterator[bytes]:
+    """Content of a listed file on the SD card, piece by piece: videos are not stored in between."""
+    folder, _, name = path.rpartition("/")
+    if (folder or "/") not in PRINTER_FOLDERS or Path(name).suffix.lower() not in FILE_TYPES:
+        raise PrinterError("file not found")
+    try:
+        with _ftps(printer(serial)) as ftp:
+            yield from ftp.read(path)
+    except (ftplib.Error, OSError, EOFError) as err:
+        raise PrinterError(f"printer storage not readable: {err or type(err).__name__}") from err
 
 
 def _list_line(line: str, now: datetime) -> tuple[str, int, float] | None:

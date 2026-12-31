@@ -12,6 +12,9 @@ from .pipeline import STOPPED, Pipeline
 ACTION = "BAMFLOW_RELEASE"
 TAP_EVENT = "mobile_app_notification_action"
 RETRY_S = 10
+# The first of these after the last layer: the end code cools the nozzle or the bed before it lowers the bed. Which one comes
+# first depends on the end code. No filament is printed below 180 °C.
+COOLING = {"target_nozzle_temp": 180, "target_bed_temp": 1}
 PHOTO_DELAY_S = 5  # the print head moves aside, the camera picture is a little late
 log = logging.getLogger(__name__)
 
@@ -203,11 +206,12 @@ class Notifier:
         if status:
             commands.append({"type": "subscribe_trigger", "trigger": {
                 "platform": "state", "entity_id": list(status), "to": "pause", "not_from": ["unavailable", "unknown"]}})
-        # The end code turns the bed heating off, pulls the filament back and only then lowers the bed.
-        beds = {entity: p["serial"] for p in printers if (entity := await ha.bed_target_entity(p["serial"]))}
-        if beds:
-            commands.append({"type": "subscribe_trigger", "trigger": {
-                "platform": "numeric_state", "entity_id": list(beds), "below": 1}})
+        heaters = {}
+        for key, below in COOLING.items():
+            if found := {entity: p["serial"] for p in printers if (entity := await ha.sensor_entity(p["serial"], key))}:
+                heaters |= found
+                commands.append({"type": "subscribe_trigger", "trigger": {
+                    "platform": "numeric_state", "entity_id": list(found), "below": below}})
         async with ha.websocket() as ws:
             for number, command in enumerate(commands, 1):
                 await ws.send_json({"id": number, **command})
@@ -217,7 +221,7 @@ class Notifier:
                     log.warning("notifications: %s", answer.get("error", {}).get("message"))
                 event = answer.get("event", {})
                 if trigger := event.get("variables", {}).get("trigger"):
-                    if serial := beds.get(trigger["entity_id"]):
+                    if serial := heaters.get(trigger["entity_id"]):
                         self._background(self._photo(serial))
                     else:
                         self._background(self._printer(status[trigger["entity_id"]], "pause", "paused", {}))
@@ -230,7 +234,7 @@ class Notifier:
                         self._background(self._printer(serial, *EVENTS[data["type"]], data))
 
     async def _photo(self, serial: str) -> None:
-        if not self.phones or "finished" not in self.kinds or not await ha.after_last_layer(serial):
+        if not self.phones or "finished" not in self.kinds or serial in self.photos or not await ha.after_last_layer(serial):
             return
         await asyncio.sleep(PHOTO_DELAY_S)
         image = await ha.picture(serial, live=True)

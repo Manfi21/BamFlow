@@ -548,6 +548,7 @@ const ICONS = {
   power: svg(`<path d="M12 3v9M7 6.5a8 8 0 1 0 10 0"/>`),
   camera: svg(`<rect x="3" y="7" width="12" height="10" rx="2"/><path d="m15 11 6-3v8l-6-3"/>`),
   move: svg(`<path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/>`),
+  download: svg(`<path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/>`),
   file: svg(`<path d="M14 3H6v18h12V7zM14 3v4h4"/>`),
   info: svg(`<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.01"/>`),
   nozzle: svg(`<path d="M7 3h10v7H7zM8 10l2.5 6h3L16 10M12 19v2"/>`),
@@ -1100,7 +1101,8 @@ function loadFiles() {
       files.forEach((f, i) => { storedFiles[`${n}-${i}`] = [p.serial, source, f]; });
       body.innerHTML = files.map((f, i) => `<div class="item">${f.image ? thumb(`api/printers/${p.serial}/files/image?path=${encodeURIComponent(f.image)}`)
         : `<span class="thumb file-icon">${/\.(avi|mp4)$/i.test(f.name) ? ICONS.camera : ICONS.file}</span>`}<div><b>${esc(fileName(f.name))}</b>` +
-        facts(/\.(avi|mp4)$/i.test(f.name) ? t("Timelapse") : /\.gcode$/i.test(f.name) ? "G-code" : t("Print file"), fmtSize(f.size), new Date(f.modified * 1000).toLocaleDateString(LANG)) + `</div>${/\.3mf$/i.test(f.name) ? `<button class="secondary" data-file="${n}-${i}">${t("Print")}</button>` : ""}</div>`).join("") || t("No files.");
+        facts(/\.(avi|mp4)$/i.test(f.name) ? t("Timelapse") : /\.gcode$/i.test(f.name) ? "G-code" : t("Print file"), fmtSize(f.size), new Date(f.modified * 1000).toLocaleDateString(LANG)) + `</div>${/\.3mf$/i.test(f.name) ? `<button class="secondary" data-file="${n}-${i}">${t("Print")}</button>` : ""}
+          <a class="round" download href="api/printers/${p.serial}/files/download?${esc(new URLSearchParams({ source, path: f.path, size: f.size }))}" aria-label="${t("Download")}: ${esc(f.name)}" title="${t("Download")}">${ICONS.download}</a></div>`).join("") || t("No files.");
     } catch (err) { body.className = "files err"; body.textContent = tr(err.message); }
   });
 }

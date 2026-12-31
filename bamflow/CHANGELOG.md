@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0-beta20
+
+- Fix: the camera picture of "Print finished" is also in time with an own end code that turns the bed heating off late
+- Files tab: download print files and timelapse videos from the SD card of the printer and from Home Assistant
+- New API: `GET /api/printers/{serial}/files/download`
+
 ## 0.4.0-beta19
 
 - Notification "Print finished": the camera picture is taken before the bed goes down, so that the print is visible

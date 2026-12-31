@@ -62,7 +62,7 @@ progress { width: 100%; height: 12px; accent-color: var(--accent); }
 .item { display: flex; gap: 12px; align-items: center; padding: 10px 0; border-top: 1px solid var(--line); }
 .item > div:last-of-type { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .thumb { width: 60px; height: 60px; flex: none; border-radius: 8px; object-fit: contain; background: var(--soft); }
-.item button { flex: none; padding: 6px 10px; }
+.item button { flex: none; padding: 6px 10px; } .item a.round { flex: none; color: var(--accent); }
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; margin-bottom: 12px; }
 .cards button { padding: 8px; text-align: left; background: transparent; color: var(--fg); border-color: var(--line); overflow-wrap: anywhere; }
 .cards button:hover { border-color: var(--accent); }

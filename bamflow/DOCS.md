@@ -39,7 +39,7 @@ The page follows the browser language (German or English) and its light or dark 
 | Pipeline | live printer status, waiting prints, slice jobs, G-code in 3D (layer slider, color by filament or line type) |
 | Filament | spools of the filament library |
 | Presets | default printer and presets, own process presets |
-| Files | print files on the SD card of the printer and in Home Assistant: print or slice again |
+| Files | print files on the SD card of the printer and in Home Assistant: print or slice again, download; timelapse videos: download |
 | Settings | power plug, additional lights, notifications, Bambu login |
 | Log | app log and BambuStudio log per job; check it for personal data before sharing |
 
@@ -121,7 +121,7 @@ Settings tab → **Notifications**: type the phones and choose when to send. Cha
 - The button only starts the print named in the notification. If the start is refused (e.g. other material in the tray),
   the reason comes as a notification.
 - Tapping the notification opens BamFlow.
-- Picture: camera snapshot taken after the last layer, when the bed heating goes off and before the bed goes down, or when the
+- Picture: camera snapshot taken after the last layer, as soon as the nozzle or the bed cools down and before the bed goes down, or when the
   print finishes if the printer does not report that in time (cover image if the camera delivers none), cover image when it
   failed, was canceled or paused. The last snapshot of each printer is kept in `/media/bamflow`.
 - Language: option `language`, with `system` the language of Home Assistant. Unknown reasons of errors are in English.
@@ -169,10 +169,10 @@ On the x86-64 computer. `V` is the version shown on the app page of BamFlow in H
 echo "SLICER_KEY=$(openssl rand -hex 16)" > ~/bamflow-slicer.env && chmod 600 ~/bamflow-slicer.env
 cat ~/bamflow-slicer.env
 
-V=0.4.0-beta19
+V=0.4.0-beta20
 docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
   ghcr.io/manfi21/bamflow:$V /venv/bin/python -m app.remote
-docker logs bamflow-slicer  # "BamFlow slicer service 0.4.0-beta19 started"
+docker logs bamflow-slicer  # "BamFlow slicer service 0.4.0-beta20 started"
 ```
 
 In Home Assistant: BamFlow → Configuration, then restart the app:
@@ -190,7 +190,7 @@ App and service must have the same version, otherwise BamFlow refuses to slice a
 the app, on the x86-64 computer:
 
 ```bash
-V=0.4.0-beta19  # new version of the app
+V=0.4.0-beta20  # new version of the app
 docker pull ghcr.io/manfi21/bamflow:$V && docker rm -f bamflow-slicer
 docker run -d --name bamflow-slicer --restart unless-stopped -p 8098:8098 --env-file ~/bamflow-slicer.env \
   ghcr.io/manfi21/bamflow:$V /venv/bin/python -m app.remote

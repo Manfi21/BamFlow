@@ -1,6 +1,7 @@
 """BamFlow app: ingress web UI + API, slice job queue, HA entities."""
 
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -10,6 +11,7 @@ import time
 import uuid
 from collections.abc import Callable
 from pathlib import Path
+from urllib.parse import quote
 
 from aiohttp import web
 
@@ -1090,6 +1092,40 @@ def _stored_info(path: Path) -> dict:
         raise
     except Exception as err:
         raise ValueError(f"cannot read {path.name}: {err}")
+
+
+@routes.get("/api/printers/{serial}/files/download")
+async def download_printer_file(request):
+    """A stored file or timelapse; from the SD card it is passed on without a copy in Home Assistant."""
+    serial, path, size = request.match_info["serial"], request.query["path"], int(request.query["size"])
+    local = await asyncio.to_thread(ha.local_copy, serial, request.query["source"], path, size)
+    name = Path(path).name.removeprefix(f"{size}-")
+    headers = {"Content-Disposition": f"attachment; filename*=UTF-8''{quote(name)}", "Content-Type": "application/octet-stream"}
+    if local:
+        return web.FileResponse(local, headers=headers)
+    chunks = ha.read_file(serial, path)
+    response = web.StreamResponse(headers=headers)
+    response.content_length = size  # the browser shows the progress and notices an incomplete file
+    try:
+        data = await asyncio.to_thread(next, chunks, b"")  # errors up to here get a normal answer
+        await response.prepare(request)
+        try:
+            sent = 0
+            while data:
+                await response.write(data)
+                sent += len(data)
+                data = await asyncio.to_thread(next, chunks, b"")
+            if sent != size:
+                raise ha.PrinterError(f"{sent} instead of {size} bytes")
+            await response.write_eof()
+        except (ha.PrinterError, OSError) as err:  # OSError: canceled in the browser
+            log.warning("download of %s stopped: %s", name, err or type(err).__name__)
+            if request.transport:
+                request.transport.abort()  # an error text would end up in the file
+        return response
+    finally:
+        with contextlib.suppress(ValueError):  # app is stopping during a read: closed when that ends
+            await asyncio.to_thread(chunks.close)
 
 
 @routes.get("/api/printers/{serial}/files/image")

@@ -64,7 +64,7 @@ Home Assistant, queues the prints and starts them through the Bambu Lab integrat
 | Power and lights | power plug of the printer, switching off after the print, additional lights (optional) |
 | Models | STL and 3MF upload, 3D preview on the print bed of the printer |
 | MakerWorld | search by text, `#tag` or `@user`, all models of an author, link, favorites |
-| Stored files | print files on the SD card or in Home Assistant again, or slice them again if they contain the model |
+| Stored files | print files on the SD card or in Home Assistant again, or slice them again if they contain the model; download files and timelapse videos |
 | Presets | BambuStudio system presets, presets synced from the Bambu account, own process presets made in BamFlow, settings of a 3MF |
 | Adjustments per print | supports, walls, infill, layer height, brim, raft, seam, ironing, fuzzy skin, vase mode |
 | AMS | trays with type and color, suggested mapping, manual change, loading, unloading and setting filament |
