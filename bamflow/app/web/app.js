@@ -617,16 +617,19 @@ function cardJob(q, s) {
       <button class="danger" data-control="stop">${ICONS.stop}${t("Stop")}</button></div>
     ${s.objects?.length > 1 ? `<div class="pc-actions"><button class="secondary" data-skip>${t("Skip objects")}</button></div>` : ""}`;
 }
-function cardTiles(s) {
-  const tiles = Object.entries(TILES).filter(([, tile]) => s[tile.value] != null).map(([key, tile]) => {
+function cardTiles(s, unit) {
+  const tiles = Object.entries(TILES).filter(([, tile]) => tile.unit === unit && s[tile.value] != null).map(([key, tile]) => {
     const target = Math.round(+s[tile.target] || 0);
     return `<button class="tile ${target || (!tile.target && +s[tile.value]) ? "on" : ""}" data-tile="${key}">${ICONS[tile.icon]}<span class="muted">${t(tile.label)}</span>` +
       `<b>${Math.round(s[tile.value])}<small>${tile.target && s[tile.target] != null ? ` / ${target}` : ""} ${tile.unit}</small></b></button>`;
   }).join("");
+  return tiles && `<div class="pc-tiles">${tiles}</div>`;
+}
+function cardSpeed(s) {
   // HA offers the speed only during a print; the profile sensor always has a value.
   const options = s.speed_options || [], speed = s.speed || s.speed_profile;
-  return `<div class="pc-tiles">${tiles}</div>` + (options.length > 1 ? `<div class="segments" role="group" aria-label="${t("Speed")}">${options.map(o =>
-    `<button data-speed="${esc(o)}" aria-pressed="${o === speed}" ${s.speed ? "" : "disabled"}>${readable(o)}</button>`).join("")}</div>` : "");
+  return options.length > 1 ? `<div class="segments" role="group" aria-label="${t("Speed")}">${options.map(o =>
+    `<button data-speed="${esc(o)}" aria-pressed="${o === speed}" ${s.speed ? "" : "disabled"}>${readable(o)}</button>`).join("")}</div>` : "";
 }
 // Front of a spool: the winding has the filament color and shrinks with the level (full if it is unknown).
 function spool(tray) {
@@ -661,7 +664,7 @@ function renderPrinters(queues, live) {
   liveNames = Object.fromEntries(queues.map(q => [q.serial, q.name]));
   render($("printers"), queues.map(q => `<section class="pcard" data-serial="${esc(q.serial)}"><div class="pc-head"></div><div class="pc-alerts"></div><div class="pc-off"></div>
     <div class="pc-view"><img alt="${t("Camera")}" hidden><span class="muted">${t("No picture")}</span><em>LIVE</em></div>
-    <div class="pc-side"><div class="pc-job"></div><div class="pc-climate"></div></div><div class="pc-ams"></div></section>`).join("") ||
+    <div class="pc-side"><div class="pc-job"></div><div class="pc-climate"></div></div><div class="pc-fans"></div><div class="pc-ams"></div></section>`).join("") ||
     `<section>${t("No printer found in the Bambu Lab integration.")}</section>`);
   queues.forEach((q, n) => {
     const s = live[n], card = $("printers").children[n], part = name => card.querySelector(`.pc-${name}`);
@@ -671,7 +674,9 @@ function renderPrinters(queues, live) {
     card.classList.toggle("off", off);
     render(part("off"), off ? cardOff(s) : "");
     render(part("job"), cardJob(q, s));
-    render(part("climate"), cardTiles(s));
+    card.classList.toggle("active", isActive(s));  // the fans fill the space below the picture then
+    render(part("climate"), cardTiles(s, "°C") + cardSpeed(s));
+    render(part("fans"), cardTiles(s, "%"));
     render(part("ams"), cardAms(s));
     if (!off && !$("print").hidden && !document.hidden) loadPicture(part("view"), q, s);
   });

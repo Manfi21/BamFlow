@@ -12,6 +12,7 @@ from .pipeline import STOPPED, Pipeline
 ACTION = "BAMFLOW_RELEASE"
 TAP_EVENT = "mobile_app_notification_action"
 RETRY_S = 10
+PHOTO_DELAY_S = 5  # the print head moves aside, the camera picture is a little late
 log = logging.getLogger(__name__)
 
 # event type of ha-bambulab: (kind = option notify_<kind>, text)
@@ -103,6 +104,7 @@ class Notifier:
         self.language = options.get("language", "system")
         self.pipeline = pipeline
         self.halts = {serial: q["error"] for serial, q in pipeline.queues.items()}  # known before the start
+        self.photos: dict[str, str] = {}  # serial -> picture of the print, taken before the bed goes down
         self.tasks: set[asyncio.Task] = set()
 
     def change(self, settings: dict) -> dict:
@@ -201,6 +203,11 @@ class Notifier:
         if status:
             commands.append({"type": "subscribe_trigger", "trigger": {
                 "platform": "state", "entity_id": list(status), "to": "pause", "not_from": ["unavailable", "unknown"]}})
+        # The end code turns the bed heating off, pulls the filament back and only then lowers the bed.
+        beds = {entity: p["serial"] for p in printers if (entity := await ha.bed_target_entity(p["serial"]))}
+        if beds:
+            commands.append({"type": "subscribe_trigger", "trigger": {
+                "platform": "numeric_state", "entity_id": list(beds), "below": 1}})
         async with ha.websocket() as ws:
             for number, command in enumerate(commands, 1):
                 await ws.send_json({"id": number, **command})
@@ -210,7 +217,10 @@ class Notifier:
                     log.warning("notifications: %s", answer.get("error", {}).get("message"))
                 event = answer.get("event", {})
                 if trigger := event.get("variables", {}).get("trigger"):
-                    self._background(self._printer(status[trigger["entity_id"]], "pause", "paused", {}))
+                    if serial := beds.get(trigger["entity_id"]):
+                        self._background(self._photo(serial))
+                    else:
+                        self._background(self._printer(status[trigger["entity_id"]], "pause", "paused", {}))
                 elif event.get("event_type") == TAP_EVENT:
                     self._background(self._tapped(event["data"].get("action") or ""))
                 elif event.get("data", {}).get("type") in EVENTS:
@@ -219,7 +229,16 @@ class Notifier:
                     if serial:
                         self._background(self._printer(serial, *EVENTS[data["type"]], data))
 
+    async def _photo(self, serial: str) -> None:
+        if not self.phones or "finished" not in self.kinds or not await ha.after_last_layer(serial):
+            return
+        await asyncio.sleep(PHOTO_DELAY_S)
+        image = await ha.picture(serial, live=True)
+        if image and image.startswith("/media/"):  # otherwise the camera gets a second chance at the end
+            self.photos[serial] = image
+
     async def _printer(self, serial: str, kind: str, key: str, data: dict) -> None:
+        photo = self.photos.pop(serial, None) if key not in ("paused", "error") else None  # only for the print it shows
         if not self.phones or kind not in self.kinds:
             return
         title, tag = ha.printer(serial)["name"], f"bamflow-{serial}"
@@ -232,7 +251,7 @@ class Notifier:
         image = None
         if key != "started":  # ha-bambulab still has the picture of the last print then
             try:
-                image = await ha.picture(serial, live=key == "finished")
+                image = key == "finished" and photo or await ha.picture(serial, live=key == "finished")
             except (OSError, aiohttp.ClientError, ValueError) as err:  # TimeoutError is an OSError
                 log.warning("notification without picture: %s", err or type(err).__name__)
         if key == "finished":

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.0-beta19
+
+- Notification "Print finished": the camera picture is taken before the bed goes down, so that the print is visible
+- Printer card: during a print the fans are below the picture, without a gap
+
 ## 0.4.0-beta18
 
 - Printer card: lights that are on are yellow

@@ -193,6 +193,20 @@ async def status_entity(serial: str) -> str | None:
     return await _entity(serial, "print_status", "sensor")
 
 
+async def bed_target_entity(serial: str) -> str | None:
+    return await _entity(serial, "target_bed_temp", "sensor")
+
+
+async def after_last_layer(serial: str) -> bool:
+    """The printer is still working, but no further layer comes."""
+    sensors = await _sensors(serial, ("print_status", "current_layer", "total_layers"))
+    try:
+        layer, total = (float(sensors[k]["state"]) for k in ("current_layer", "total_layers"))
+    except (KeyError, ValueError):  # missing, unknown
+        return False
+    return sensors.get("print_status", {}).get("state") == "running" and layer >= total > 0
+
+
 def app_slug() -> str:
     return socket.gethostname().replace("-", "_")
 

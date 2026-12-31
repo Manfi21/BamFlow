@@ -17,6 +17,7 @@ Home Assistant, queues the prints and starts them through the Bambu Lab integrat
 - [Installation](#installation)
 - [Dashboard card](#dashboard-card)
 - [Documentation](#documentation)
+- [Disclaimer](#disclaimer)
 - [License](#license)
 
 ## Benefits
@@ -27,29 +28,50 @@ Home Assistant, queues the prints and starts them through the Bambu Lab integrat
 | Several prints in a row | queue per printer; the next print starts after you confirm the empty plate |
 | No PC with BambuStudio at hand | slicing runs on the Home Assistant host |
 | Printer in LAN-only mode | prints are sent over the local network |
-| Controls and slicing in different apps | BamFlow as a card next to the printer cards on one dashboard |
+| Controls and slicing in different apps | status, camera, controls and slicing on one page, also as a dashboard card |
+| Printer stays on after a print | one button: the power plug goes off once the print is over and the nozzle is below 100 °C |
 
 ## Screenshots
 
+**Printer card: status, controls and AMS**
+
+| Light | Dark |
+|---|---|
+| <img src="docs/images/printer-light.png" alt="Printer card in the light theme with progress, temperatures, fans, speed and AMS spools"> | <img src="docs/images/printer.png" alt="Printer card in the dark theme with progress, temperatures, fans, speed and AMS spools"> |
+
 | Model, filament and AMS tray | Print queue |
 |---|---|
-| <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/print-light.png"><img src="docs/images/print.png" alt="Print tab with 3D preview and AMS trays"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/pipeline-light.png"><img src="docs/images/pipeline.png" alt="Pipeline tab with running and waiting print"></picture> |
+| <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/print-light.png"><img src="docs/images/print.png" alt="Print tab with 3D preview on the print bed and AMS trays"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/pipeline-light.png"><img src="docs/images/pipeline.png" alt="Pipeline tab with running and waiting prints"></picture> |
 
-| Adjustments for one print | G-code in 3D |
+| MakerWorld search by text, #tag or @user | Print profiles of a model |
 |---|---|
-| <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/adjustments-light.png"><img src="docs/images/adjustments.png" alt="Adjustments with supports, walls and infill"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/gcode-light.png"><img src="docs/images/gcode.png" alt="G-code preview by line type and layer"></picture> |
+| <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/search-light.png"><img src="docs/images/search.png" alt="MakerWorld search results for a tag"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/makerworld-light.png"><img src="docs/images/makerworld.png" alt="MakerWorld model with tags and print profiles"></picture> |
+
+| G-code in 3D | Adjustments for one print |
+|---|---|
+| <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/gcode-light.png"><img src="docs/images/gcode.png" alt="G-code preview by line type and layer on the print bed"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/adjustments-light.png"><img src="docs/images/adjustments.png" alt="Adjustments with supports, walls and infill"></picture> |
+
+| Files on the printer and in Home Assistant | Power plug, lights and notifications |
+|---|---|
+| <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/files-light.png"><img src="docs/images/files.png" alt="Files tab with stored prints"></picture> | <picture><source media="(prefers-color-scheme: light)" srcset="docs/images/settings-light.png"><img src="docs/images/settings.png" alt="Settings tab with power plug, lights and notifications"></picture> |
 
 ## Features
 
 | Area | Functions |
 |---|---|
-| Models | STL and 3MF upload, MakerWorld search, link and favorites, 3D preview |
-| Presets | BambuStudio system presets, own presets synced from the Bambu account, settings of a 3MF |
+| Printer card | camera or cover image, progress, temperatures, fans, AMS with humidity, printer errors |
+| Printer controls | pause, resume, stop, speed, target temperatures, fans, axes, extruder, chamber light, skipping objects |
+| Power and lights | power plug of the printer, switching off after the print, additional lights (optional) |
+| Models | STL and 3MF upload, 3D preview on the print bed of the printer |
+| MakerWorld | search by text, `#tag` or `@user`, all models of an author, link, favorites |
+| Stored files | print files on the SD card or in Home Assistant again, or slice them again if they contain the model |
+| Presets | BambuStudio system presets, presets synced from the Bambu account, own process presets made in BamFlow, settings of a 3MF |
 | Adjustments per print | supports, walls, infill, layer height, brim, raft, seam, ironing, fuzzy skin, vase mode |
-| AMS | trays with type and color, suggested mapping, manual change |
+| AMS | trays with type and color, suggested mapping, manual change, loading, unloading and setting filament |
 | Copies | arranged automatically, further plates when needed |
 | Print queue | one per printer, kept across restarts, stops after a failed print |
-| Check before printing | G-code in 3D by layer, print time, filament use, slicer warnings |
+| Print options | bed leveling, timelapse, flow calibration and more per print |
+| Check before printing | G-code in 3D by layer with prime line, print time, filament use, slicer warnings |
 | Filament library | spools of the Bambu account, warning when a spool does not hold enough |
 | Notifications | print finished with a button for the next print, errors, pause, start; chosen in the settings |
 | Home Assistant | sensors and buttons through MQTT for own automations |
@@ -110,7 +132,7 @@ key in the configuration of the app.
 
 ## Dashboard card
 
-The card shows the complete BamFlow page on a dashboard, for example next to the cards of ha-bambulab.
+The card shows the complete BamFlow page on a dashboard, with the printer card, slicing and pipeline.
 
 1. App page → Configuration → switch on **Install BamFlow card**, save and restart the app.
 2. Reload the dashboard in the browser with Ctrl+F5.
@@ -131,6 +153,16 @@ Details: [Dashboard card](bamflow/DOCS.md#dashboard-card).
 | [bamflow/CHANGELOG.md](bamflow/CHANGELOG.md) | changes per version |
 | [DESIGN.md](DESIGN.md) | architecture, repository layout, development, release |
 
+## Disclaimer
+
+- Unofficial project, not affiliated with, endorsed or supported by Bambu Lab, MakerWorld or Home Assistant. All product names and
+  trademarks belong to their owners and are only used to describe compatibility.
+- Use at your own risk, without warranty, see [LICENSE](LICENSE). BamFlow starts prints, heats, moves axes and can switch the
+  power of the printer. Make sure that the plate is empty, and follow the safety instructions of the manufacturer, also for
+  printing without supervision.
+- Switching off after the print is a convenience function, not a safety device.
+- Models from MakerWorld have their own licenses; check them before you share or sell models or prints.
+
 ## License
 
 - BamFlow: MIT, see [LICENSE](LICENSE)
@@ -138,4 +170,4 @@ Details: [Dashboard card](bamflow/DOCS.md#dashboard-card).
   [v02.09.02.65](https://github.com/bambulab/BambuStudio/releases/tag/v02.09.02.65)
   ([source code](https://github.com/bambulab/BambuStudio/tree/v02.09.02.65)); license and source reference in the image:
   `/usr/share/licenses/BambuStudio`
-- Unofficial project, not affiliated with Bambu Lab
+- three.js (3D preview): MIT, part of the image, license in `/opt/three/LICENSE`

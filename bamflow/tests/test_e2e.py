@@ -126,7 +126,7 @@ class FakeSupervisor:
              "device_id": "dev2", "disabled_by": None} for n in (1, 2)
         ] + [{"entity_id": f"sensor.{key}", "unique_id": f"{SERIAL}_{key}", "platform": "bambu_lab", "device_id": "dev1", "disabled_by": None}
              for key in ("print_status", "print_progress", "remaining_time", "current_layer", "total_layers", "nozzle_temp",
-                         "target_nozzle_temp", "bed_temp", "subtask_name", "mqtt_encryption", "developer_lan_mode")]
+                         "target_nozzle_temp", "bed_temp", "target_bed_temp", "subtask_name", "mqtt_encryption", "developer_lan_mode")]
         self.entities += [{"entity_id": e, "unique_id": f"{SERIAL}_{key}", "platform": "bambu_lab", "device_id": "dev1", "disabled_by": None}
                           for e, key in (("camera.p1s", "camera"), ("switch.p1s_camera", "camera"), ("image.p1s", "cover_image"),
                                          ("light.p1s_light", "chamber_light"), ("button.p1s_pause", "pause"),
@@ -212,7 +212,7 @@ class FakeSupervisor:
                 return ws
             command = message.json()
         if command.get("event_type") == "bambu_lab_event":
-            self.subscriptions = [command, await ws.receive_json(), await ws.receive_json()]
+            self.subscriptions = [command, *[await ws.receive_json() for _ in range(3)]]
             self.notifier = ws
             async for _ in ws:
                 pass
@@ -1355,10 +1355,24 @@ class EndToEndTest(unittest.IsolatedAsyncioTestCase):
                 "variables": {"trigger": {"entity_id": "sensor.print_status"}}}})
             await wait(lambda: len(sent) == 1)
             self.assertEqual((sent[0]["title"], sent[0]["message"]), ("Workshop P1S", "Druck pausiert: a"))
+            async def bed_off():
+                await self.supervisor.notifier.send_json({"id": 4, "type": "event", "event": {
+                    "variables": {"trigger": {"entity_id": "sensor.target_bed_temp"}}}})
+            self.assertEqual(self.supervisor.subscriptions[3]["trigger"]["entity_id"], ["sensor.target_bed_temp"])
+            self.supervisor.sensors.update(current_layer="5", total_layers="10")
+            with mock.patch("app.notify.PHOTO_DELAY_S", 0):
+                await bed_off()  # by hand during the print: no picture
+                await asyncio.sleep(0.3)
+                self.assertEqual(notifier.photos, {})
+                self.supervisor.sensors["current_layer"] = "10"
+                await bed_off()
+                await wait(lambda: notifier.photos)
+            self.supervisor.camera = b"bed is down"
             self.supervisor.status = "finish"
             await event("bambu_lab_event", type="event_print_finished")
             await self.pipeline.poll()
             await wait(lambda: len(sent) == 2)
+            self.assertEqual(notifier.photos, {})  # not used for the next print
             self.assertEqual(sent[1]["message"], "Fertig: a\nAls Nächstes: b (1 h 48 min, 71 g). Ist die Platte leer?")
             self.assertEqual(state()["last_finished"], "a")
             def snapshots():
